@@ -52,3 +52,7 @@ prisma/dev.db
 prisma/dev.db-journal
 prisma/dev.db-shm
 prisma/dev.db-wal
+prisma/demo-seed.db
+prisma/demo-seed.db-journal
+prisma/demo-seed.db-shm
+prisma/demo-seed.db-wal
