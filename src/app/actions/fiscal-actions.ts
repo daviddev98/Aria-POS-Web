@@ -1,0 +1,460 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { ZodError } from "zod";
+import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
+import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
+import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
+import {
+  closeCashSessionUseCase,
+  createCaiAuthorizationUseCase,
+  createCustomerUseCase,
+  createPurchaseUseCase,
+  openCashSessionUseCase,
+  recordCashMovementUseCase,
+  recordReceivablePaymentUseCase,
+  toggleCaiAuthorizationActiveUseCase,
+  updateFiscalConfigUseCase,
+} from "@/application/use-cases/operations";
+import { EmitInvoiceDto } from "@/application/dto/schemas";
+import { DomainError, ValidationIssue } from "@/domain/sar/errors";
+import { verifyDatabaseAuditChain } from "@/infrastructure/audit/prisma-audit-log";
+import { prisma } from "@/infrastructure/db/prisma";
+import { SarElectronicInvoiceAdapter } from "@/infrastructure/fiscal/sar-electronic-invoice-adapter";
+import { buildElectronicDraftForInvoiceUseCase } from "@/application/use-cases/reports";
+
+export type ActionResult<T = unknown> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      issues?: readonly ValidationIssue[];
+    };
+
+function handleActionError(err: unknown): ActionResult<never> {
+  if (err instanceof DomainError) {
+    return {
+      ok: false,
+      error: err.message,
+      code: err.code,
+      issues:
+        err.issues ??
+        (err.field ? [{ field: err.field, code: err.code, message: err.message }] : undefined),
+    };
+  }
+  if (err instanceof ZodError) {
+    const issues: ValidationIssue[] = err.issues.map((issue) => ({
+      field: issue.path.join(".") || "form",
+      code: "VALIDATION_ERROR",
+      message: issue.message,
+    }));
+    return {
+      ok: false,
+      error: issues[0]?.message ?? "Datos de entrada inválidos.",
+      code: "VALIDATION_ERROR",
+      issues,
+    };
+  }
+  const message = err instanceof Error ? err.message : "Error inesperado en el servidor.";
+  return { ok: false, error: message };
+}
+
+function revalidateAll() {
+  revalidatePath("/");
+  revalidatePath("/pos");
+  revalidatePath("/facturas");
+  revalidatePath("/cai");
+  revalidatePath("/caja");
+  revalidatePath("/cuentas-por-cobrar");
+  revalidatePath("/inventario");
+  revalidatePath("/compras");
+  revalidatePath("/reportes");
+  revalidatePath("/auditoria");
+  revalidatePath("/acuerdo-739-2026");
+}
+
+export async function emitInvoiceAction(
+  input: EmitInvoiceDto,
+): Promise<ActionResult<{ id: string; documentNumber: string; totalCents: number; changeCents: number }>> {
+  try {
+    const invoice = await emitInvoiceUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: {
+        id: invoice.id,
+        documentNumber: invoice.documentNumber,
+        totalCents: invoice.totalCents,
+        changeCents: invoice.changeCents,
+      },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function cancelInvoiceAction(input: {
+  invoiceId: string;
+  userId: string;
+  reason: string;
+}): Promise<ActionResult<{ id: string; documentNumber: string }>> {
+  try {
+    const updated = await cancelInvoiceUseCase(input);
+    revalidateAll();
+    revalidatePath(`/facturas/${input.invoiceId}`);
+    return {
+      ok: true,
+      data: { id: updated.id, documentNumber: updated.documentNumber },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function emitCreditNoteAction(input: {
+  originInvoiceId: string;
+  userId: string;
+  reason: string;
+  receiverName?: string | null;
+  receiverId?: string | null;
+  restockInventory: boolean;
+  lines: Array<{
+    productId?: string | null;
+    description: string;
+    quantity: number | string;
+    unitPriceCents: number;
+    taxTreatment: "GRAVADO_15" | "GRAVADO_18" | "EXENTO" | "EXONERADO" | "TASA_CERO";
+    priceIncludesIsv: boolean;
+  }>;
+}): Promise<ActionResult<{ id: string; documentNumber: string; totalCents: number }>> {
+  try {
+    const note = await emitCreditNoteUseCase(input);
+    revalidateAll();
+    revalidatePath(`/facturas/${input.originInvoiceId}`);
+    return {
+      ok: true,
+      data: { id: note.id, documentNumber: note.documentNumber, totalCents: note.totalCents },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function emitDebitNoteAction(input: {
+  originInvoiceId: string;
+  userId: string;
+  reason: string;
+  lines: Array<{
+    productId?: string | null;
+    description: string;
+    quantity: number | string;
+    unitPriceCents: number;
+    taxTreatment: "GRAVADO_15" | "GRAVADO_18" | "EXENTO" | "EXONERADO" | "TASA_CERO";
+    priceIncludesIsv: boolean;
+  }>;
+}): Promise<ActionResult<{ id: string; documentNumber: string; totalCents: number }>> {
+  try {
+    const note = await emitDebitNoteUseCase(input);
+    revalidateAll();
+    revalidatePath(`/facturas/${input.originInvoiceId}`);
+    return {
+      ok: true,
+      data: { id: note.id, documentNumber: note.documentNumber, totalCents: note.totalCents },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createCaiAuthorizationAction(input: {
+  userId: string;
+  emissionPointId: string;
+  documentTypeCode: string;
+  cai: string;
+  rangeStart: number;
+  rangeEnd: number;
+  expirationDate: string;
+  activateImmediately: boolean;
+}): Promise<ActionResult<{ id: string; cai: string }>> {
+  try {
+    const created = await createCaiAuthorizationUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: created.id, cai: created.cai } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function toggleCaiAuthorizationAction(input: {
+  caiId: string;
+  userId: string;
+  activate: boolean;
+}): Promise<ActionResult<{ id: string; isActive: boolean }>> {
+  try {
+    const updated = await toggleCaiAuthorizationActiveUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, isActive: updated.isActive } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function openCashSessionAction(input: {
+  userId: string;
+  emissionPointId: string;
+  openingFundCents: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const session = await openCashSessionUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: session.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recordCashMovementAction(input: {
+  cashSessionId: string;
+  userId: string;
+  type: "INGRESO" | "RETIRO";
+  amountCents: number;
+  reason: string;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const mov = await recordCashMovementUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: mov.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function closeCashSessionAction(input: {
+  cashSessionId: string;
+  userId: string;
+  denominations: Array<{ denominationCents: number; quantity: number }>;
+  notes?: string | null;
+}): Promise<
+  ActionResult<{
+    id: string;
+    expectedCashCents: number | null;
+    countedCashCents: number | null;
+    differenceCents: number | null;
+    closeStatus: string | null;
+  }>
+> {
+  try {
+    const closed = await closeCashSessionUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: {
+        id: closed.id,
+        expectedCashCents: closed.expectedCashCents,
+        countedCashCents: closed.countedCashCents,
+        differenceCents: closed.differenceCents,
+        closeStatus: closed.closeStatus,
+      },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recordReceivablePaymentAction(input: {
+  receivableId: string;
+  userId: string;
+  cashSessionId?: string | null;
+  amountCents: number;
+  method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA";
+  reference?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const payment = await recordReceivablePaymentUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: payment.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createPurchaseAction(input: {
+  userId: string;
+  supplierRtn: string;
+  supplierName: string;
+  documentClass: "FA" | "OC";
+  cai?: string | null;
+  documentNumber: string;
+  issueDate: string;
+  accountingDate: string;
+  oceNumber?: string | null;
+  resolutionNumber?: string | null;
+  exemptAmountCents: number;
+  exoneratedAmountCents: number;
+  taxableBase15Cents: number;
+  taxableBase18Cents: number;
+  costAmountCents: number;
+  expenseAmountCents: number;
+  nonDeductibleAmountCents: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; totalCents: number }>> {
+  try {
+    const purchase = await createPurchaseUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: purchase.id, totalCents: purchase.totalCents } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateFiscalConfigAction(input: {
+  userId: string;
+  fiscalMode: "CAI_LOCAL" | "SAR_ELECTRONIC_739_2026";
+  consumerFinalThresholdCents: number;
+  caiWarnPercent: number;
+  caiCritPercent: number;
+  caiWarnDays: number;
+  caiCritDays: number;
+  emissionModality: "AUTOIMPRESOR" | "IMPRENTA";
+  printerName?: string | null;
+  printerRtn?: string | null;
+  printerCertificate?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const updated = await updateFiscalConfigUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createCustomerAction(input: {
+  customerType: "CONSUMIDOR_FINAL" | "OBLIGADO_TRIBUTARIO" | "EXONERADO";
+  name: string;
+  rtn?: string | null;
+  idType?: string | null;
+  idNumber?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  exemptPurchaseOrderNumber?: string | null;
+  exoneratedRegistryCertificate?: string | null;
+  sagRegistryNumber?: string | null;
+  creditLimitCents: number;
+  creditDays: number;
+}): Promise<
+  ActionResult<{
+    id: string;
+    name: string;
+    customerType: string;
+    rtn: string | null;
+    idType: string | null;
+    idNumber: string | null;
+    exemptPurchaseOrderNumber: string | null;
+    exoneratedRegistryCertificate: string | null;
+    sagRegistryNumber: string | null;
+    creditDays: number;
+  }>
+> {
+  try {
+    const created = await createCustomerUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: {
+        id: created.id,
+        name: created.name,
+        customerType: created.customerType,
+        rtn: created.rtn,
+        idType: created.idType,
+        idNumber: created.idNumber,
+        exemptPurchaseOrderNumber: created.exemptPurchaseOrderNumber,
+        exoneratedRegistryCertificate: created.exoneratedRegistryCertificate,
+        sagRegistryNumber: created.sagRegistryNumber,
+        creditDays: created.creditDays,
+      },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function verifyAuditChainAction(): Promise<
+  ActionResult<{ valid: boolean; checkedCount: number; brokenAtSequence?: number; reason?: string }>
+> {
+  try {
+    const result = await verifyDatabaseAuditChain(prisma);
+    return { ok: true, data: result };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function testElectronicAdapterAction(): Promise<
+  ActionResult<{ mode: string; expectedPendingMessage: string }>
+> {
+  const adapter = new SarElectronicInvoiceAdapter();
+  try {
+    await adapter.issue({
+      documentTypeCode: "01",
+      emissionPointId: "demo",
+      company: {
+        rtn: "08019026123456",
+        legalName: "Demo",
+        tradeName: "Demo",
+        headquartersAddress: "Tegucigalpa",
+        establishmentCode: "000",
+        establishmentAddress: "Tegucigalpa",
+        emissionPointCode: "001",
+        phone: "2234-5678",
+        email: "demo@example.hn",
+        emissionModality: "AUTOIMPRESOR",
+      },
+      customer: { customerType: "CONSUMIDOR_FINAL", name: "CONSUMIDOR FINAL" },
+      lines: [],
+      totals: {
+        grossAmountCents: 0,
+        discountsAndRebatesCents: 0,
+        subtotalCents: 0,
+        exoneratedAmountCents: 0,
+        exemptAmountCents: 0,
+        zeroRateAmountCents: 0,
+        taxableBase15Cents: 0,
+        taxableBase18Cents: 0,
+        isv15Cents: 0,
+        isv18Cents: 0,
+        totalTaxCents: 0,
+        totalCents: 0,
+      },
+      amountInWords: "CERO LEMPIRAS CON 00/100",
+      currency: "HNL",
+      hasElectronicPayment: false,
+    });
+    return { ok: true, data: { mode: adapter.mode, expectedPendingMessage: "" } };
+  } catch (err) {
+    if (err instanceof DomainError) {
+      return {
+        ok: true,
+        data: { mode: adapter.mode, expectedPendingMessage: err.message },
+      };
+    }
+    return handleActionError(err);
+  }
+}
+
+export async function getElectronicDraftJsonAction(
+  invoiceId: string,
+): Promise<ActionResult<string>> {
+  try {
+    const draft = await buildElectronicDraftForInvoiceUseCase(invoiceId);
+    if (!draft) {
+      return { ok: false, error: "Factura no encontrada." };
+    }
+    return { ok: true, data: JSON.stringify(draft, null, 2) };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}

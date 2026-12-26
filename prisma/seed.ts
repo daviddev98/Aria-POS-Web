@@ -1,0 +1,1051 @@
+import { PrismaClient } from "@prisma/client";
+import { amountInWordsLempiras } from "../src/domain/sar/amount-in-words";
+import { formatDocumentNumber } from "../src/domain/sar/document-number";
+import { formatIsoCalendarDate } from "../src/domain/sar/dates";
+import { calculateInvoiceTotals, InvoiceLineInput } from "../src/domain/sar/invoice-calculator";
+import { calculateIsvForBase } from "../src/domain/sar/tax";
+import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
+
+const prisma = new PrismaClient();
+
+function addDays(base: Date, days: number): Date {
+  return new Date(base.getTime() + days * 86_400_000);
+}
+
+function isoDateOffset(base: Date, days: number): string {
+  return formatIsoCalendarDate(addDays(base, days));
+}
+
+async function main() {
+  console.log("Sembrando base de datos demo de Aria (SAR Honduras)...");
+
+  // Limpiar en orden de dependencias
+  await prisma.auditLogEntry.deleteMany();
+  await prisma.receivablePayment.deleteMany();
+  await prisma.receivable.deleteMany();
+  await prisma.noteLine.deleteMany();
+  await prisma.creditNote.deleteMany();
+  await prisma.debitNote.deleteMany();
+  await prisma.payment.deleteMany();
+  await prisma.invoiceTaxSummary.deleteMany();
+  await prisma.invoiceLine.deleteMany();
+  await prisma.invoice.deleteMany();
+  await prisma.cashMovement.deleteMany();
+  await prisma.cashSession.deleteMany();
+  await prisma.purchase.deleteMany();
+  await prisma.supplier.deleteMany();
+  await prisma.product.deleteMany();
+  await prisma.customer.deleteMany();
+  await prisma.caiAuthorization.deleteMany();
+  await prisma.emissionPoint.deleteMany();
+  await prisma.establishment.deleteMany();
+  await prisma.company.deleteMany();
+  await prisma.user.deleteMany();
+
+  const now = new Date();
+  const prevMonthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15, 16, 0, 0));
+
+  // 1. Usuarios demo (selector sin autenticación real)
+  const [cajero, supervisor, admin] = await Promise.all([
+    prisma.user.create({
+      data: {
+        name: "Sofía Mendoza",
+        email: "sofia.mendoza@laceiba.hn",
+        role: "CAJERO",
+      },
+    }),
+    prisma.user.create({
+      data: {
+        name: "Carlos Hernández",
+        email: "carlos.hernandez@laceiba.hn",
+        role: "SUPERVISOR",
+      },
+    }),
+    prisma.user.create({
+      data: {
+        name: "Elena Valladares",
+        email: "elena.valladares@laceiba.hn",
+        role: "ADMINISTRADOR",
+      },
+    }),
+  ]);
+
+  // 2. Empresa demo ficticia (Honduras)
+  const company = await prisma.company.create({
+    data: {
+      rtn: "08019026123456",
+      legalName: "Distribuidora La Ceiba, S. de R.L.",
+      tradeName: "Distribuidora La Ceiba",
+      headquartersAddress:
+        "Boulevard Morazán, Col. Palmira, Local 12, Tegucigalpa, M.D.C., Francisco Morazán",
+      phone: "2234-5678",
+      email: "facturacion@distribuidoralaceiba.hn",
+      emissionModality: "AUTOIMPRESOR",
+      fiscalMode: "CAI_LOCAL",
+      consumerFinalThresholdCents: 1_000_000, // L 10,000.00
+      caiWarnPercent: 20,
+      caiCritPercent: 5,
+      caiWarnDays: 30,
+      caiCritDays: 7,
+      isDemoMode: true,
+    },
+  });
+
+  const establishment = await prisma.establishment.create({
+    data: {
+      companyId: company.id,
+      code: "000",
+      name: "Casa Matriz Tegucigalpa",
+      address:
+        "Boulevard Morazán, Col. Palmira, Local 12, Tegucigalpa, M.D.C., Francisco Morazán",
+    },
+  });
+
+  const emissionPoint = await prisma.emissionPoint.create({
+    data: {
+      establishmentId: establishment.id,
+      code: "001",
+      name: "Caja Principal 001",
+      isActive: true,
+    },
+  });
+
+  // 3. Autorizaciones CAI ficticias (formato oficial 6-6-6-6-6-2):
+  // - Factura 01 vigente y amplia (VERDE)
+  // - Factura 01 vencida (BLOQUEADO con aviso art. 42)
+  // - Nota de Crédito 07 con poco rango restante (ROJO - 5%)
+  // - Nota de Débito 08 próxima a vencer / rango bajo (AMARILLO)
+  const caiFacturaActiva = await prisma.caiAuthorization.create({
+    data: {
+      emissionPointId: emissionPoint.id,
+      documentTypeCode: "01",
+      cai: "19AB25-ED1000-1D76E0-632D08-14ACAF-9D",
+      rangeStart: 1,
+      rangeEnd: 500,
+      nextCorrelative: 1,
+      expirationDate: isoDateOffset(now, 180),
+      isActive: true,
+    },
+  });
+
+  const caiFacturaVencida = await prisma.caiAuthorization.create({
+    data: {
+      emissionPointId: emissionPoint.id,
+      documentTypeCode: "01",
+      cai: "08FA14-CB0900-0C65D1-521C07-039B9E-8C",
+      rangeStart: 1,
+      rangeEnd: 200,
+      nextCorrelative: 185, // 16 documentos sin usar -> aviso art. 42
+      expirationDate: isoDateOffset(now, -12),
+      isActive: false,
+    },
+  });
+
+  const caiNotaCredito = await prisma.caiAuthorization.create({
+    data: {
+      emissionPointId: emissionPoint.id,
+      documentTypeCode: "07",
+      cai: "29BC35-FE2000-2E87F1-743E19-25BDBG-7A",
+      rangeStart: 1,
+      rangeEnd: 100,
+      nextCorrelative: 96, // 5 disponibles = 5% -> ROJO
+      expirationDate: isoDateOffset(now, 65),
+      isActive: true,
+    },
+  });
+
+  const caiNotaDebito = await prisma.caiAuthorization.create({
+    data: {
+      emissionPointId: emissionPoint.id,
+      documentTypeCode: "08",
+      cai: "39CD45-AF3000-3F98A2-854F20-36CECH-6B",
+      rangeStart: 1,
+      rangeEnd: 100,
+      nextCorrelative: 83, // 18% restante y 22 días -> AMARILLO
+      expirationDate: isoDateOffset(now, 22),
+      isActive: true,
+    },
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "CAI_CREATED",
+    entityType: "CaiAuthorization",
+    entityId: caiFacturaActiva.id,
+    payload: {
+      cai: caiFacturaActiva.cai,
+      documentTypeCode: "01",
+      range: "1-500",
+      expirationDate: caiFacturaActiva.expirationDate,
+    },
+    createdAt: addDays(prevMonthDate, -5),
+    actorUserId: admin.id,
+    actorName: admin.name,
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "CAI_CREATED",
+    entityType: "CaiAuthorization",
+    entityId: caiFacturaVencida.id,
+    payload: {
+      cai: caiFacturaVencida.cai,
+      documentTypeCode: "01",
+      status: "HISTÓRICO_VENCIDO",
+    },
+    createdAt: addDays(prevMonthDate, -4),
+    actorUserId: admin.id,
+    actorName: admin.name,
+  });
+
+  // 4. Catálogo de 30 productos hondureños (abarrotes, ferretería, 18%, exentos, exonerado, tasa cero)
+  const productSeeds = [
+    // Abarrotes gravados 15%
+    { sku: "ABA-001", name: "Aceite Vegetal Mazola 900 ml", category: "Abarrotes", unit: "BOT", unitPriceCents: 7800, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 85000, min: 15000 },
+    { sku: "ABA-002", name: "Café Molido El Indio 454 g", category: "Abarrotes", unit: "BOL", unitPriceCents: 11500, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 60000, min: 10000 },
+    { sku: "ABA-003", name: "Salsa de Tomate Naturas 200 g", category: "Abarrotes", unit: "UND", unitPriceCents: 2200, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 120000, min: 20000 },
+    { sku: "ABA-004", name: "Detergente en Polvo Xedex 1 kg", category: "Abarrotes", unit: "BOL", unitPriceCents: 8900, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 45000, min: 10000 },
+    { sku: "ABA-005", name: "Papel Higiénico Scott 12 Rollos", category: "Abarrotes", unit: "PAQ", unitPriceCents: 14500, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 38000, min: 10000 },
+    { sku: "ABA-006", name: "Galletas Surtidas Pozuelo Caja", category: "Abarrotes", unit: "CAJ", unitPriceCents: 9500, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 50000, min: 8000 },
+    { sku: "ABA-007", name: "Refresco Coca-Cola 2.5 L", category: "Abarrotes", unit: "BOT", unitPriceCents: 5200, taxTreatment: "GRAVADO_15", priceIncludesIsv: true, stock: 95000, min: 24000 },
+    { sku: "ABA-008", name: "Jabón Líquido Lavaplatos Axión 750 ml", category: "Abarrotes", unit: "BOT", unitPriceCents: 6800, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 3000, min: 10000 }, // stock bajo!
+
+    // Exentos (canasta básica configurable)
+    { sku: "EXE-001", name: "Frijol Rojo Nacional (Exento - Configurable) 5 lb", category: "Canasta Básica (Exento)", unit: "BOL", unitPriceCents: 12500, taxTreatment: "EXENTO", priceIncludesIsv: false, stock: 90000, min: 15000 },
+    { sku: "EXE-002", name: "Arroz Blanco Clasificado (Exento - Configurable) 5 lb", category: "Canasta Básica (Exento)", unit: "BOL", unitPriceCents: 8500, taxTreatment: "EXENTO", priceIncludesIsv: false, stock: 110000, min: 20000 },
+    { sku: "EXE-003", name: "Harina de Maíz Maseca (Exento - Configurable) 2 lb", category: "Canasta Básica (Exento)", unit: "BOL", unitPriceCents: 3400, taxTreatment: "EXENTO", priceIncludesIsv: false, stock: 140000, min: 25000 },
+    { sku: "EXE-004", name: "Cartón de Huevos 30 und (Exento - Configurable)", category: "Canasta Básica (Exento)", unit: "CRT", unitPriceCents: 13800, taxTreatment: "EXENTO", priceIncludesIsv: false, stock: 28000, min: 10000 },
+    { sku: "EXE-005", name: "Leche Fluida Entera Sula 1 L (Exento - Configurable)", category: "Canasta Básica (Exento)", unit: "UND", unitPriceCents: 3600, taxTreatment: "EXENTO", priceIncludesIsv: false, stock: 64000, min: 15000 },
+
+    // Bebidas alcohólicas y cigarrillos (ISV 18%)
+    { sku: "BEB-001", name: "Cerveza Salva Vida Caja 24 Latas", category: "Bebidas Alcohólicas (18 %)", unit: "CAJ", unitPriceCents: 58000, taxTreatment: "GRAVADO_18", priceIncludesIsv: false, stock: 42000, min: 10000 },
+    { sku: "BEB-002", name: "Cerveza Barena 6-Pack Botella", category: "Bebidas Alcohólicas (18 %)", unit: "PAQ", unitPriceCents: 18500, taxTreatment: "GRAVADO_18", priceIncludesIsv: true, stock: 55000, min: 12000 },
+    { sku: "BEB-003", name: "Ron Flor de Caña 7 Años 750 ml", category: "Bebidas Alcohólicas (18 %)", unit: "BOT", unitPriceCents: 49500, taxTreatment: "GRAVADO_18", priceIncludesIsv: false, stock: 18000, min: 6000 },
+    { sku: "BEB-004", name: "Aguardiente Yuscarán 750 ml", category: "Bebidas Alcohólicas (18 %)", unit: "BOT", unitPriceCents: 19000, taxTreatment: "GRAVADO_18", priceIncludesIsv: false, stock: 25000, min: 8000 },
+    { sku: "CIG-001", name: "Cigarrillos Belmont Cajetilla 20 und", category: "Cigarrillos (18 %)", unit: "CAJ", unitPriceCents: 8200, taxTreatment: "GRAVADO_18", priceIncludesIsv: true, stock: 4000, min: 10000 }, // stock bajo!
+
+    // Ferretería (ISV 15%)
+    { sku: "FER-001", name: "Bolsa de Cemento Gris Piedra Azul 42.5 kg", category: "Ferretería", unit: "BOL", unitPriceCents: 23500, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 180000, min: 40000 },
+    { sku: "FER-002", name: "Taladro Percutor DeWalt 1/2 pulg 700W", category: "Ferretería", unit: "UND", unitPriceCents: 285000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 12000, min: 3000 },
+    { sku: "FER-003", name: "Esmeriladora Angular 4-1/2 pulg Makita", category: "Ferretería", unit: "UND", unitPriceCents: 195000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 9000, min: 3000 },
+    { sku: "FER-004", name: "Pintura Látex Blanco Mate Galón", category: "Ferretería", unit: "GAL", unitPriceCents: 46000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 34000, min: 8000 },
+    { sku: "FER-005", name: "Clavo de Acero 2.5 pulg (Venta por Libra)", category: "Ferretería", unit: "LB", unitPriceCents: 2800, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 75000, min: 15000 },
+    { sku: "FER-006", name: "Juego de Llaves Combinadas 12 Piezas", category: "Ferretería", unit: "JGO", unitPriceCents: 74000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 16000, min: 4000 },
+    { sku: "FER-007", name: "Lámina de Aluzinc Calibre 26 (12 pies)", category: "Ferretería", unit: "LAM", unitPriceCents: 31000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 80000, min: 20000 },
+    { sku: "FER-008", name: "Planta Eléctrica Portátil 3500W", category: "Ferretería", unit: "UND", unitPriceCents: 1120000, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 5000, min: 2000 }, // > L 10,000 demo!
+    { sku: "FER-009", name: "Tubo PVC Presión 1/2 pulg x 6 m", category: "Ferretería", unit: "UND", unitPriceCents: 7200, taxTreatment: "GRAVADO_15", priceIncludesIsv: false, stock: 2000, min: 15000 }, // stock bajo!
+
+    // Venta exonerada (con respaldo OCE/Constancia/SAG)
+    { sku: "EXO-001", name: "Pupitre Escolar Metálico (Venta Exonerada)", category: "Exonerado", unit: "UND", unitPriceCents: 125000, taxTreatment: "EXONERADO", priceIncludesIsv: false, stock: 40000, min: 5000 },
+    { sku: "EXO-002", name: "Bomba de Riego Agrícola 2 HP (Venta Exonerada)", category: "Exonerado", unit: "UND", unitPriceCents: 540000, taxTreatment: "EXONERADO", priceIncludesIsv: false, stock: 8000, min: 2000 },
+
+    // Exportación Tasa Cero (0%)
+    { sku: "EXP-001", name: "Lote Café Oro Exportación 46 kg (Tasa Cero)", category: "Exportación (0 %)", unit: "QQ", unitPriceCents: 420000, taxTreatment: "TASA_CERO", priceIncludesIsv: false, stock: 25000, min: 5000 },
+  ];
+
+  const products = new Map<string, { id: string; sku: string; name: string; unitPriceCents: number; taxTreatment: string; priceIncludesIsv: boolean }>();
+  for (const p of productSeeds) {
+    const created = await prisma.product.create({
+      data: {
+        sku: p.sku,
+        name: p.name,
+        category: p.category,
+        unit: p.unit,
+        unitPriceCents: p.unitPriceCents,
+        taxTreatment: p.taxTreatment,
+        priceIncludesIsv: p.priceIncludesIsv,
+        stockMilliUnits: p.stock,
+        minStockMilliUnits: p.min,
+      },
+    });
+    products.set(created.sku, created);
+  }
+
+  // 5. Clientes realistas
+  const custConsumidorFinal = await prisma.customer.create({
+    data: {
+      customerType: "CONSUMIDOR_FINAL",
+      name: "CONSUMIDOR FINAL",
+    },
+  });
+
+  const custFerreteria = await prisma.customer.create({
+    data: {
+      customerType: "OBLIGADO_TRIBUTARIO",
+      name: "Ferretería El Progreso, S.A. de C.V.",
+      rtn: "08019015442211",
+      phone: "9988-7766",
+      email: "compras@elprogreso.hn",
+      address: "Barrio El Centro, Comayagüela, M.D.C.",
+      creditLimitCents: 5_000_000,
+      creditDays: 30,
+    },
+  });
+
+  const custSula = await prisma.customer.create({
+    data: {
+      customerType: "OBLIGADO_TRIBUTARIO",
+      name: "Inversiones Comerciales Sula, S. de R.L.",
+      rtn: "05019018993322",
+      phone: "9876-5432",
+      email: "contabilidad@invsula.hn",
+      address: "Col. Universidad, San Pedro Sula, Cortés",
+      creditLimitCents: 4_000_000,
+      creditDays: 15,
+    },
+  });
+
+  const custRestaurante = await prisma.customer.create({
+    data: {
+      customerType: "OBLIGADO_TRIBUTARIO",
+      name: "Restaurante El Patio Catracho",
+      rtn: "08019020554433",
+      phone: "9455-1122",
+      email: "admin@elpatiocatracho.hn",
+      address: "Col. Lomas del Guijarro, Tegucigalpa",
+      creditLimitCents: 2_000_000,
+      creditDays: 15,
+    },
+  });
+
+  const custExonerado = await prisma.customer.create({
+    data: {
+      customerType: "EXONERADO",
+      name: "Asociación Educativa Nueva Esperanza",
+      rtn: "08019011887766",
+      phone: "2239-4410",
+      email: "finanzas@nuevaesperanza.org.hn",
+      address: "Col. Kennedy, Tegucigalpa, M.D.C.",
+      exemptPurchaseOrderNumber: "OCE-2026-00418",
+      exoneratedRegistryCertificate: "CRE-SAR-2026-9912",
+      creditLimitCents: 3_000_000,
+      creditDays: 30,
+    },
+  });
+
+  const custPersonaAlta = await prisma.customer.create({
+    data: {
+      customerType: "CONSUMIDOR_FINAL",
+      name: "Roberto Alejandro Mejía",
+      idType: "DNI",
+      idNumber: "0801198804321",
+      phone: "9911-2233",
+      address: "Residencial Plaza, Tegucigalpa",
+    },
+  });
+
+  // 6. Sesiones de caja (2 cerradas + 1 abierta actual)
+  const closedSession1 = await prisma.cashSession.create({
+    data: {
+      userId: cajero.id,
+      emissionPointId: emissionPoint.id,
+      status: "CERRADA",
+      openedAt: addDays(prevMonthDate, 0),
+      closedAt: addDays(prevMonthDate, 0),
+      openingFundCents: 200_000, // L 2,000.00
+      expectedCashCents: 468_500,
+      countedCashCents: 468_500,
+      differenceCents: 0,
+      closeStatus: "CUADRADO",
+      notes: "Cierre de turno sin novedades",
+    },
+  });
+
+  const closedSession2 = await prisma.cashSession.create({
+    data: {
+      userId: supervisor.id,
+      emissionPointId: emissionPoint.id,
+      status: "CERRADA",
+      openedAt: addDays(now, -2),
+      closedAt: addDays(now, -2),
+      openingFundCents: 250_000,
+      expectedCashCents: 512_000,
+      countedCashCents: 510_000,
+      differenceCents: -2_000,
+      closeStatus: "FALTANTE",
+      notes: "Diferencia menor de L 20.00 reportada al supervisor",
+    },
+  });
+
+  const openSession = await prisma.cashSession.create({
+    data: {
+      userId: cajero.id,
+      emissionPointId: emissionPoint.id,
+      status: "ABIERTA",
+      openedAt: addDays(now, 0),
+      openingFundCents: 300_000, // L 3,000.00
+      notes: "Turno activo de demostración",
+    },
+  });
+
+  await prisma.cashMovement.create({
+    data: {
+      cashSessionId: openSession.id,
+      userId: supervisor.id,
+      type: "INGRESO",
+      amountCents: 50_000,
+      reason: "Refuerzo de sencillo para cambio",
+      createdAt: now,
+    },
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "CASH_SESSION_OPENED",
+    entityType: "CashSession",
+    entityId: openSession.id,
+    payload: { openingFundCents: 300_000, status: "ABIERTA" },
+    createdAt: now,
+    actorUserId: cajero.id,
+    actorName: cajero.name,
+  });
+
+  // Helper para emitir facturas históricas consistentes con dominio y bitácora
+  let nextFacturaCorrelative = 1;
+  async function seedInvoice(opts: {
+    issuedAt: Date;
+    customer: {
+      id: string;
+      customerType: string;
+      name: string;
+      rtn?: string | null;
+      idType?: string | null;
+      idNumber?: string | null;
+      address?: string | null;
+      exemptPurchaseOrderNumber?: string | null;
+      exoneratedRegistryCertificate?: string | null;
+      sagRegistryNumber?: string | null;
+    };
+    cashSessionId: string | null;
+    lines: Array<{ sku: string; quantity: number | string; lineDiscountCents?: number }>;
+    payments: Array<{ method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA" | "CREDITO"; amountCents?: number; reference?: string }>;
+    globalDiscountCents?: number;
+    cancelReason?: string;
+    receivableDueOffsetDays?: number;
+    receivablePaidCents?: number;
+  }) {
+    const calcInput: InvoiceLineInput[] = opts.lines.map((l) => {
+      const prod = products.get(l.sku)!;
+      return {
+        productId: prod.id,
+        sku: prod.sku,
+        description: prod.name,
+        quantity: l.quantity,
+        unitPriceCents: prod.unitPriceCents,
+        taxTreatment: prod.taxTreatment as InvoiceLineInput["taxTreatment"],
+        priceIncludesIsv: prod.priceIncludesIsv,
+        lineDiscountCents: l.lineDiscountCents ?? 0,
+      };
+    });
+
+    const calc = calculateInvoiceTotals(calcInput, opts.globalDiscountCents ?? 0);
+    const correlative = nextFacturaCorrelative++;
+    const documentNumber = formatDocumentNumber("000", "001", "01", correlative);
+    const issueDateHonduras = formatIsoCalendarDate(opts.issuedAt);
+    const resolvedPayments = opts.payments.map((p) => ({
+      method: p.method,
+      amountCents: p.amountCents ?? calc.totals.totalCents,
+      reference: p.reference ?? null,
+    }));
+    const totalPaid = resolvedPayments.reduce((acc, p) => acc + p.amountCents, 0);
+    const changeCents = Math.max(0, totalPaid - calc.totals.totalCents);
+    const creditCents = resolvedPayments
+      .filter((p) => p.method === "CREDITO")
+      .reduce((acc, p) => acc + p.amountCents, 0);
+
+    const invoice = await prisma.invoice.create({
+      data: {
+        documentTypeCode: "01",
+        documentNumber,
+        correlative,
+        status: opts.cancelReason ? "ANULADA" : "EMITIDA",
+        issuedAt: opts.issuedAt,
+        issueDateHonduras,
+        emissionPointId: emissionPoint.id,
+        caiAuthorizationId: caiFacturaActiva.id,
+        customerId: opts.customer.id,
+        cashSessionId: opts.cashSessionId,
+        userId: cajero.id,
+
+        issuerRtn: company.rtn,
+        issuerLegalName: company.legalName,
+        issuerTradeName: company.tradeName,
+        issuerHeadquartersAddress: company.headquartersAddress,
+        issuerEstablishmentCode: establishment.code,
+        issuerEstablishmentAddress: establishment.address,
+        issuerEmissionPointCode: emissionPoint.code,
+        issuerPhone: company.phone,
+        issuerEmail: company.email,
+        issuerModality: company.emissionModality,
+
+        caiSnapshot: caiFacturaActiva.cai,
+        caiRangeStartFormatted: formatDocumentNumber("000", "001", "01", 1),
+        caiRangeEndFormatted: formatDocumentNumber("000", "001", "01", 500),
+        caiExpirationDate: caiFacturaActiva.expirationDate,
+
+        customerTypeSnapshot: opts.customer.customerType,
+        customerNameSnapshot: opts.customer.name,
+        customerRtnSnapshot: opts.customer.rtn ?? null,
+        customerIdTypeSnapshot: opts.customer.idType ?? null,
+        customerIdNumberSnapshot: opts.customer.idNumber ?? null,
+        customerAddressSnapshot: opts.customer.address ?? null,
+        exemptPurchaseOrderNumber: opts.customer.exemptPurchaseOrderNumber ?? null,
+        exoneratedRegistryCertificate: opts.customer.exoneratedRegistryCertificate ?? null,
+        sagRegistryNumber: opts.customer.sagRegistryNumber ?? null,
+
+        currency: "HNL",
+        hasElectronicPayment: resolvedPayments.some(
+          (p) => p.method === "TARJETA" || p.method === "TRANSFERENCIA",
+        ),
+        grossAmountCents: calc.totals.grossAmountCents,
+        discountsAndRebatesCents: calc.totals.discountsAndRebatesCents,
+        subtotalCents: calc.totals.subtotalCents,
+        exoneratedAmountCents: calc.totals.exoneratedAmountCents,
+        exemptAmountCents: calc.totals.exemptAmountCents,
+        zeroRateAmountCents: calc.totals.zeroRateAmountCents,
+        taxableBase15Cents: calc.totals.taxableBase15Cents,
+        taxableBase18Cents: calc.totals.taxableBase18Cents,
+        isv15Cents: calc.totals.isv15Cents,
+        isv18Cents: calc.totals.isv18Cents,
+        totalTaxCents: calc.totals.totalTaxCents,
+        totalCents: calc.totals.totalCents,
+        amountInWords: amountInWordsLempiras(calc.totals.totalCents),
+        changeCents,
+        isCreditSale: creditCents > 0,
+        cancelledAt: opts.cancelReason ? addDays(opts.issuedAt, 0) : null,
+        cancellationReason: opts.cancelReason ?? null,
+        cancelledByUserId: opts.cancelReason ? supervisor.id : null,
+        isDemo: true,
+
+        lines: {
+          create: calc.lines.map((line) => ({
+            productId: line.productId ?? null,
+            sku: line.sku ?? null,
+            description: line.description,
+            quantity: line.quantity,
+            unitPriceCents: line.unitPriceCents,
+            taxTreatment: line.taxTreatment,
+            priceIncludesIsv: line.priceIncludesIsv,
+            lineDiscountCents: line.lineDiscountCents,
+            proratedGlobalDiscountCents: line.proratedGlobalDiscountCents,
+            netBaseCents: line.netBaseCents,
+            lineIsvCents: line.lineIsvCents,
+            lineTotalCents: line.lineTotalCents,
+          })),
+        },
+        payments: {
+          create: resolvedPayments.map((p) => ({
+            cashSessionId: opts.cashSessionId,
+            method: p.method,
+            amountCents: p.amountCents,
+            reference: p.reference,
+          })),
+        },
+      },
+      include: { lines: true },
+    });
+
+    await appendAuditEntry(prisma, {
+      eventType: "INVOICE_ISSUED",
+      entityType: "Invoice",
+      entityId: invoice.id,
+      payload: {
+        documentNumber: invoice.documentNumber,
+        cai: invoice.caiSnapshot,
+        customerName: invoice.customerNameSnapshot,
+        totalCents: invoice.totalCents,
+      },
+      createdAt: opts.issuedAt,
+      actorUserId: cajero.id,
+      actorName: cajero.name,
+    });
+
+    if (opts.cancelReason) {
+      await appendAuditEntry(prisma, {
+        eventType: "INVOICE_CANCELLED",
+        entityType: "Invoice",
+        entityId: invoice.id,
+        payload: {
+          documentNumber: invoice.documentNumber,
+          correlativePreserved: true,
+          reason: opts.cancelReason,
+        },
+        createdAt: opts.issuedAt,
+        actorUserId: supervisor.id,
+        actorName: supervisor.name,
+      });
+    }
+
+    if (creditCents > 0 && !opts.cancelReason) {
+      const dueDate = isoDateOffset(now, opts.receivableDueOffsetDays ?? 15);
+      const paid = opts.receivablePaidCents ?? 0;
+      const receivable = await prisma.receivable.create({
+        data: {
+          invoiceId: invoice.id,
+          customerId: opts.customer.id,
+          originalAmountCents: creditCents,
+          paidAmountCents: paid,
+          dueDate,
+        },
+      });
+      if (paid > 0) {
+        await prisma.receivablePayment.create({
+          data: {
+            receivableId: receivable.id,
+            amountCents: paid,
+            method: "TRANSFERENCIA",
+            reference: "BAC-TRF-88210",
+            paidAt: addDays(now, -3),
+            userId: supervisor.id,
+          },
+        });
+      }
+    }
+
+    return invoice;
+  }
+
+  // 7. Facturas del mes anterior (para reportes históricos y CxC vencida)
+  await seedInvoice({
+    issuedAt: addDays(prevMonthDate, -3),
+    customer: custFerreteria,
+    cashSessionId: closedSession1.id,
+    lines: [
+      { sku: "FER-001", quantity: 10 },
+      { sku: "FER-004", quantity: 4 },
+    ],
+    payments: [{ method: "CREDITO" }],
+    receivableDueOffsetDays: -8, // VENCIDA para demo WhatsApp + alerta dashboard!
+    receivablePaidCents: 150_000,
+  });
+
+  await seedInvoice({
+    issuedAt: addDays(prevMonthDate, 0),
+    customer: custRestaurante,
+    cashSessionId: closedSession1.id,
+    lines: [
+      { sku: "BEB-001", quantity: 3 },
+      { sku: "BEB-003", quantity: 2 },
+      { sku: "EXE-001", quantity: 5 },
+    ],
+    payments: [{ method: "TRANSFERENCIA", reference: "FICOHSA-4491" }],
+  });
+
+  await seedInvoice({
+    issuedAt: addDays(prevMonthDate, 2),
+    customer: custConsumidorFinal,
+    cashSessionId: closedSession1.id,
+    lines: [
+      { sku: "ABA-001", quantity: 2 },
+      { sku: "ABA-002", quantity: 2 },
+      { sku: "EXE-004", quantity: 1 },
+    ],
+    payments: [{ method: "EFECTIVO", amountCents: 60_000 }],
+  });
+
+  // 8. Facturas del mes actual
+  // 8a. Venta con nota de crédito posterior (devolución parcial)
+  const invForCreditNote = await seedInvoice({
+    issuedAt: addDays(now, -4),
+    customer: custSula,
+    cashSessionId: closedSession2.id,
+    lines: [
+      { sku: "FER-002", quantity: 2 },
+      { sku: "FER-006", quantity: 2 },
+    ],
+    payments: [{ method: "CREDITO" }],
+    receivableDueOffsetDays: 12,
+    receivablePaidCents: 200_000,
+  });
+
+  // 8b. Venta a CONSUMIDOR FINAL > L 10,000.00 (cumple art. 11 con nombre + DNI)
+  await seedInvoice({
+    issuedAt: addDays(now, -2),
+    customer: custPersonaAlta,
+    cashSessionId: closedSession2.id,
+    lines: [{ sku: "FER-008", quantity: 1 }], // L 11,200 + 15% = L 12,880.00!
+    payments: [
+      { method: "TARJETA", amountCents: 1_000_000, reference: "POS-VISA-7741" },
+      { method: "EFECTIVO", amountCents: 300_000 },
+    ],
+  });
+
+  // 8c. Venta EXONERADA con OCE y Constancia
+  await seedInvoice({
+    issuedAt: addDays(now, -1),
+    customer: custExonerado,
+    cashSessionId: closedSession2.id,
+    lines: [{ sku: "EXO-001", quantity: 6 }],
+    payments: [{ method: "TRANSFERENCIA", reference: "BANPAIS-9012" }],
+  });
+
+  // 8d. Factura ANULADA (conserva correlativo #7)
+  await seedInvoice({
+    issuedAt: addDays(now, -1),
+    customer: custFerreteria,
+    cashSessionId: closedSession2.id,
+    lines: [{ sku: "FER-003", quantity: 1 }],
+    payments: [{ method: "EFECTIVO" }],
+    cancelReason: "Error en detalle de producto antes de entrega al cliente",
+  });
+
+  // 8e. Venta de hoy con mezcla 15%, 18% y exento en turno abierto (con nota de débito)
+  const invForDebitNote = await seedInvoice({
+    issuedAt: now,
+    customer: custRestaurante,
+    cashSessionId: openSession.id,
+    lines: [
+      { sku: "BEB-001", quantity: 2 },
+      { sku: "ABA-007", quantity: 6 },
+      { sku: "EXE-002", quantity: 4 },
+    ],
+    payments: [
+      { method: "TARJETA", amountCents: 100_000, reference: "POS-MC-2219" },
+      { method: "EFECTIVO", amountCents: 150_000 },
+    ],
+  });
+
+  // 8f. Venta rápida de hoy a consumidor final
+  await seedInvoice({
+    issuedAt: now,
+    customer: custConsumidorFinal,
+    cashSessionId: openSession.id,
+    lines: [
+      { sku: "ABA-002", quantity: 1 },
+      { sku: "FER-005", quantity: "1.5" },
+      { sku: "BEB-002", quantity: 1 },
+    ],
+    payments: [{ method: "EFECTIVO", amountCents: 40_000 }],
+  });
+
+  // Actualizar siguiente correlativo del CAI activo de facturas
+  await prisma.caiAuthorization.update({
+    where: { id: caiFacturaActiva.id },
+    data: { nextCorrelative: nextFacturaCorrelative },
+  });
+
+  // 9. Nota de Crédito vinculada a invForCreditNote (consume correlativo 96 -> queda 97..100 = 4%)
+  const cnCalc = calculateInvoiceTotals([
+    {
+      productId: products.get("FER-006")!.id,
+      description: "Devolución 1x Juego de Llaves Combinadas 12 Piezas",
+      quantity: 1,
+      unitPriceCents: 74_000,
+      taxTreatment: "GRAVADO_15",
+      priceIncludesIsv: false,
+    },
+  ]);
+
+  const creditNote = await prisma.creditNote.create({
+    data: {
+      documentTypeCode: "07",
+      documentNumber: formatDocumentNumber("000", "001", "07", 96),
+      correlative: 96,
+      status: "EMITIDA",
+      issuedAt: addDays(now, -2),
+      issueDateHonduras: isoDateOffset(now, -2),
+      originInvoiceId: invForCreditNote.id,
+      originDocumentNumber: invForCreditNote.documentNumber,
+      originCai: invForCreditNote.caiSnapshot,
+      originIssueDate: invForCreditNote.issueDateHonduras,
+      caiAuthorizationId: caiNotaCredito.id,
+      caiSnapshot: caiNotaCredito.cai,
+      caiRangeStartFormatted: formatDocumentNumber("000", "001", "07", 1),
+      caiRangeEndFormatted: formatDocumentNumber("000", "001", "07", 100),
+      caiExpirationDate: caiNotaCredito.expirationDate,
+      customerNameSnapshot: invForCreditNote.customerNameSnapshot,
+      customerRtnSnapshot: invForCreditNote.customerRtnSnapshot,
+      receiverName: "Jorge Luis Pineda",
+      receiverId: "0501198501234",
+      reason: "Devolución de 1 juego de llaves por empaque dañado",
+      restockInventory: true,
+      subtotalCents: cnCalc.totals.subtotalCents,
+      exoneratedAmountCents: cnCalc.totals.exoneratedAmountCents,
+      exemptAmountCents: cnCalc.totals.exemptAmountCents,
+      zeroRateAmountCents: cnCalc.totals.zeroRateAmountCents,
+      taxableBase15Cents: cnCalc.totals.taxableBase15Cents,
+      taxableBase18Cents: cnCalc.totals.taxableBase18Cents,
+      isv15Cents: cnCalc.totals.isv15Cents,
+      isv18Cents: cnCalc.totals.isv18Cents,
+      totalTaxCents: cnCalc.totals.totalTaxCents,
+      totalCents: cnCalc.totals.totalCents,
+      amountInWords: amountInWordsLempiras(cnCalc.totals.totalCents),
+      userId: supervisor.id,
+      isDemo: true,
+      lines: {
+        create: cnCalc.lines.map((l) => ({
+          productId: l.productId ?? null,
+          description: l.description,
+          quantity: l.quantity,
+          unitPriceCents: l.unitPriceCents,
+          taxTreatment: l.taxTreatment,
+          priceIncludesIsv: l.priceIncludesIsv,
+          netBaseCents: l.netBaseCents,
+          lineIsvCents: l.lineIsvCents,
+          lineTotalCents: l.lineTotalCents,
+        })),
+      },
+    },
+  });
+
+  await prisma.caiAuthorization.update({
+    where: { id: caiNotaCredito.id },
+    data: { nextCorrelative: 97 },
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "CREDIT_NOTE_ISSUED",
+    entityType: "CreditNote",
+    entityId: creditNote.id,
+    payload: {
+      documentNumber: creditNote.documentNumber,
+      originDocumentNumber: creditNote.originDocumentNumber,
+      totalCents: creditNote.totalCents,
+      reason: creditNote.reason,
+    },
+    createdAt: addDays(now, -2),
+    actorUserId: supervisor.id,
+    actorName: supervisor.name,
+  });
+
+  // 10. Nota de Débito vinculada a invForDebitNote (consume correlativo 83 -> 84)
+  const dnCalc = calculateInvoiceTotals([
+    {
+      description: "Cargo adicional por flete urgente en zona urbana",
+      quantity: 1,
+      unitPriceCents: 25_000,
+      taxTreatment: "GRAVADO_15",
+      priceIncludesIsv: false,
+    },
+  ]);
+
+  const debitNote = await prisma.debitNote.create({
+    data: {
+      documentTypeCode: "08",
+      documentNumber: formatDocumentNumber("000", "001", "08", 83),
+      correlative: 83,
+      status: "EMITIDA",
+      issuedAt: now,
+      issueDateHonduras: formatIsoCalendarDate(now),
+      originInvoiceId: invForDebitNote.id,
+      originDocumentNumber: invForDebitNote.documentNumber,
+      originCai: invForDebitNote.caiSnapshot,
+      originIssueDate: invForDebitNote.issueDateHonduras,
+      caiAuthorizationId: caiNotaDebito.id,
+      caiSnapshot: caiNotaDebito.cai,
+      caiRangeStartFormatted: formatDocumentNumber("000", "001", "08", 1),
+      caiRangeEndFormatted: formatDocumentNumber("000", "001", "08", 100),
+      caiExpirationDate: caiNotaDebito.expirationDate,
+      customerNameSnapshot: invForDebitNote.customerNameSnapshot,
+      customerRtnSnapshot: invForDebitNote.customerRtnSnapshot,
+      reason: "Ajuste posterior por entrega exprés solicitada por cliente",
+      subtotalCents: dnCalc.totals.subtotalCents,
+      exoneratedAmountCents: dnCalc.totals.exoneratedAmountCents,
+      exemptAmountCents: dnCalc.totals.exemptAmountCents,
+      zeroRateAmountCents: dnCalc.totals.zeroRateAmountCents,
+      taxableBase15Cents: dnCalc.totals.taxableBase15Cents,
+      taxableBase18Cents: dnCalc.totals.taxableBase18Cents,
+      isv15Cents: dnCalc.totals.isv15Cents,
+      isv18Cents: dnCalc.totals.isv18Cents,
+      totalTaxCents: dnCalc.totals.totalTaxCents,
+      totalCents: dnCalc.totals.totalCents,
+      amountInWords: amountInWordsLempiras(dnCalc.totals.totalCents),
+      userId: supervisor.id,
+      isDemo: true,
+      lines: {
+        create: dnCalc.lines.map((l) => ({
+          description: l.description,
+          quantity: l.quantity,
+          unitPriceCents: l.unitPriceCents,
+          taxTreatment: l.taxTreatment,
+          priceIncludesIsv: l.priceIncludesIsv,
+          netBaseCents: l.netBaseCents,
+          lineIsvCents: l.lineIsvCents,
+          lineTotalCents: l.lineTotalCents,
+        })),
+      },
+    },
+  });
+
+  await prisma.caiAuthorization.update({
+    where: { id: caiNotaDebito.id },
+    data: { nextCorrelative: 84 },
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "DEBIT_NOTE_ISSUED",
+    entityType: "DebitNote",
+    entityId: debitNote.id,
+    payload: {
+      documentNumber: debitNote.documentNumber,
+      originDocumentNumber: debitNote.originDocumentNumber,
+      totalCents: debitNote.totalCents,
+      reason: debitNote.reason,
+    },
+    createdAt: now,
+    actorUserId: supervisor.id,
+    actorName: supervisor.name,
+  });
+
+  // 11. Proveedores y Compras locales para apoyo DMC 527-52
+  const sup1 = await prisma.supplier.create({
+    data: {
+      rtn: "08019001223344",
+      name: "Cervecería y Bebidas del Norte, S.A.",
+      phone: "2550-1200",
+    },
+  });
+  const sup2 = await prisma.supplier.create({
+    data: {
+      rtn: "08019004556677",
+      name: "Cementos y Materiales de Honduras, S.A.",
+      phone: "2232-8800",
+    },
+  });
+  const sup3 = await prisma.supplier.create({
+    data: {
+      rtn: "05019007889900",
+      name: "Distribuidora Mayorista de Granos, S. de R.L.",
+      phone: "2552-3100",
+    },
+  });
+  const sup4 = await prisma.supplier.create({
+    data: {
+      rtn: "08019009112233",
+      name: "Servicios Eléctricos y Mantenimiento Tegus",
+      phone: "2239-9900",
+    },
+  });
+
+  const purchaseSeeds = [
+    {
+      supplierId: sup1.id,
+      documentClass: "FA",
+      cai: "4A11BC-22DE33-44FA55-66BC77-88DE99-1A",
+      documentNumber: "001-007-01-00014502",
+      issueDate: isoDateOffset(now, -5),
+      accountingDate: isoDateOffset(now, -5),
+      exempt: 0,
+      exonerated: 0,
+      base15: 180_000,
+      base18: 420_000,
+      cost: 600_000,
+      expense: 0,
+      nonDed: 0,
+      notes: "Abastecimiento mensual de bebidas y refrescos",
+    },
+    {
+      supplierId: sup2.id,
+      documentClass: "FA",
+      cai: "5B22CD-33EF44-55AB66-77CD88-99EF00-2B",
+      documentNumber: "000-002-01-00089211",
+      issueDate: isoDateOffset(now, -3),
+      accountingDate: isoDateOffset(now, -3),
+      exempt: 0,
+      exonerated: 0,
+      base15: 950_000,
+      base18: 0,
+      cost: 950_000,
+      expense: 0,
+      nonDed: 0,
+      notes: "Compra de cemento y láminas de ferretería",
+    },
+    {
+      supplierId: sup3.id,
+      documentClass: "FA",
+      cai: "6C33DE-44FA55-66BC77-88DE99-00FA11-3C",
+      documentNumber: "002-001-01-00003349",
+      issueDate: isoDateOffset(now, -2),
+      accountingDate: isoDateOffset(now, -2),
+      exempt: 310_000,
+      exonerated: 0,
+      base15: 45_000,
+      base18: 0,
+      cost: 355_000,
+      expense: 0,
+      nonDed: 0,
+      notes: "Granos básicos exentos y abarrotes",
+    },
+    {
+      supplierId: sup4.id,
+      documentClass: "OC",
+      cai: null,
+      documentNumber: "REC-SERV-2026-019",
+      issueDate: isoDateOffset(now, -1),
+      accountingDate: isoDateOffset(now, -1),
+      exempt: 0,
+      exonerated: 0,
+      base15: 65_000,
+      base18: 0,
+      cost: 0,
+      expense: 65_000,
+      nonDed: 0,
+      notes: "Mantenimiento preventivo de bodega",
+    },
+    {
+      supplierId: sup2.id,
+      documentClass: "FA",
+      cai: "5B22CD-33EF44-55AB66-77CD88-99EF00-2B",
+      documentNumber: "000-002-01-00088010",
+      issueDate: formatIsoCalendarDate(prevMonthDate),
+      accountingDate: formatIsoCalendarDate(prevMonthDate),
+      exempt: 0,
+      exonerated: 0,
+      base15: 720_000,
+      base18: 0,
+      cost: 720_000,
+      expense: 0,
+      nonDed: 0,
+      notes: "Compra del mes anterior para histórico DMC",
+    },
+  ];
+
+  for (const ps of purchaseSeeds) {
+    const isv15 = calculateIsvForBase(ps.base15, 15);
+    const isv18 = calculateIsvForBase(ps.base18, 18);
+    const total = ps.exempt + ps.exonerated + ps.base15 + ps.base18 + isv15 + isv18;
+    const created = await prisma.purchase.create({
+      data: {
+        supplierId: ps.supplierId,
+        documentClass: ps.documentClass,
+        cai: ps.cai,
+        documentNumber: ps.documentNumber,
+        issueDate: ps.issueDate,
+        accountingDate: ps.accountingDate,
+        exemptAmountCents: ps.exempt,
+        exoneratedAmountCents: ps.exonerated,
+        taxableBase15Cents: ps.base15,
+        taxableBase18Cents: ps.base18,
+        isv15Cents: isv15,
+        isv18Cents: isv18,
+        totalCents: total,
+        costAmountCents: ps.cost,
+        expenseAmountCents: ps.expense,
+        nonDeductibleAmountCents: ps.nonDed,
+        notes: ps.notes,
+        userId: admin.id,
+      },
+    });
+    await appendAuditEntry(prisma, {
+      eventType: "PURCHASE_RECORDED",
+      entityType: "Purchase",
+      entityId: created.id,
+      payload: {
+        documentClass: created.documentClass,
+        documentNumber: created.documentNumber,
+        totalCents: created.totalCents,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
+
+  console.log("✔ Seed completado con éxito para Aria (Distribuidora La Ceiba, S. de R.L.).");
+}
+
+main()
+  .catch((err) => {
+    console.error("Error sembrando la base de datos:", err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

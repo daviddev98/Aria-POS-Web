@@ -1,0 +1,482 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id                          String          @id @default(cuid())
+  rtn                         String          @unique
+  legalName                   String
+  tradeName                   String
+  headquartersAddress         String
+  phone                       String
+  email                       String
+  emissionModality            String          @default("AUTOIMPRESOR") // AUTOIMPRESOR | IMPRENTA
+  printerName                 String?
+  printerRtn                  String?
+  printerCertificate          String?
+  fiscalMode                  String          @default("CAI_LOCAL") // CAI_LOCAL | SAR_ELECTRONIC_739_2026
+  consumerFinalThresholdCents Int             @default(1000000) // L 10,000.00
+  caiWarnPercent              Int             @default(20)
+  caiCritPercent              Int             @default(5)
+  caiWarnDays                 Int             @default(30)
+  caiCritDays                 Int             @default(7)
+  isDemoMode                  Boolean         @default(true)
+  createdAt                   DateTime        @default(now())
+  updatedAt                   DateTime        @updatedAt
+  establishments              Establishment[]
+}
+
+model Establishment {
+  id             String          @id @default(cuid())
+  companyId      String
+  company        Company         @relation(fields: [companyId], references: [id])
+  code           String          // 3 dígitos, casa matriz 000
+  name           String
+  address        String
+  emissionPoints EmissionPoint[]
+
+  @@unique([companyId, code])
+}
+
+model EmissionPoint {
+  id                String             @id @default(cuid())
+  establishmentId   String
+  establishment     Establishment      @relation(fields: [establishmentId], references: [id])
+  code              String             // 3 dígitos, ej. 001
+  name              String
+  isActive          Boolean            @default(true)
+  caiAuthorizations CaiAuthorization[]
+  invoices          Invoice[]
+  cashSessions      CashSession[]
+
+  @@unique([establishmentId, code])
+}
+
+model CaiAuthorization {
+  id               String        @id @default(cuid())
+  emissionPointId  String
+  emissionPoint    EmissionPoint @relation(fields: [emissionPointId], references: [id])
+  documentTypeCode String        // 01 | 07 | 08 (04 y 06 prohibidos por Acuerdo 739-2026)
+  cai              String
+  rangeStart       Int
+  rangeEnd         Int
+  nextCorrelative  Int
+  expirationDate   String        // YYYY-MM-DD (America/Tegucigalpa)
+  isActive         Boolean       @default(true)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  invoices         Invoice[]
+  creditNotes      CreditNote[]
+  debitNotes       DebitNote[]
+
+  @@index([emissionPointId, documentTypeCode, isActive])
+}
+
+model User {
+  id                 String              @id @default(cuid())
+  name               String
+  email              String              @unique
+  role               String              // CAJERO | SUPERVISOR | ADMINISTRADOR
+  isActive           Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  invoices           Invoice[]
+  creditNotes        CreditNote[]
+  debitNotes         DebitNote[]
+  cashSessions       CashSession[]
+  cashMovements      CashMovement[]
+  receivablePayments ReceivablePayment[]
+  purchases          Purchase[]
+}
+
+model Customer {
+  id                            String       @id @default(cuid())
+  customerType                  String       // CONSUMIDOR_FINAL | OBLIGADO_TRIBUTARIO | EXONERADO
+  name                          String
+  rtn                           String?
+  idType                        String?      // DNI | PASAPORTE | CARNE_RESIDENTE | RTN | OTRO
+  idNumber                      String?
+  phone                         String?
+  email                         String?
+  address                       String?
+  exemptPurchaseOrderNumber     String?
+  exoneratedRegistryCertificate String?
+  sagRegistryNumber             String?
+  creditLimitCents              Int          @default(0)
+  creditDays                    Int          @default(30)
+  isActive                      Boolean      @default(true)
+  createdAt                     DateTime     @default(now())
+  updatedAt                     DateTime     @updatedAt
+  invoices                      Invoice[]
+  receivables                   Receivable[]
+}
+
+model Product {
+  id                 String        @id @default(cuid())
+  sku                String        @unique
+  name               String
+  category           String
+  unit               String        @default("UND")
+  unitPriceCents     Int
+  taxTreatment       String        // GRAVADO_15 | GRAVADO_18 | EXENTO | EXONERADO | TASA_CERO
+  priceIncludesIsv   Boolean       @default(false)
+  stockMilliUnits    Int           @default(0) // Milésimas enteras (1000 = 1.000)
+  minStockMilliUnits Int           @default(5000)
+  isActive           Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  invoiceLines       InvoiceLine[]
+  noteLines          NoteLine[]
+}
+
+model CashSession {
+  id                 String              @id @default(cuid())
+  userId             String
+  user               User                @relation(fields: [userId], references: [id])
+  emissionPointId    String
+  emissionPoint      EmissionPoint       @relation(fields: [emissionPointId], references: [id])
+  status             String              @default("ABIERTA") // ABIERTA | CERRADA
+  openedAt           DateTime            @default(now())
+  closedAt           DateTime?
+  openingFundCents   Int
+  expectedCashCents  Int?
+  countedCashCents   Int?
+  differenceCents    Int?
+  closeStatus        String?             // CUADRADO | SOBRANTE | FALTANTE
+  denominationsJson  String?
+  notes              String?
+  invoices           Invoice[]
+  payments           Payment[]
+  movements          CashMovement[]
+  receivablePayments ReceivablePayment[]
+}
+
+model CashMovement {
+  id            String      @id @default(cuid())
+  cashSessionId String
+  cashSession   CashSession @relation(fields: [cashSessionId], references: [id])
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  type          String      // INGRESO | RETIRO
+  amountCents   Int
+  reason        String
+  createdAt     DateTime    @default(now())
+}
+
+model Invoice {
+  id                            String              @id @default(cuid())
+  documentTypeCode              String              @default("01")
+  documentNumber                String              @unique
+  correlative                   Int
+  status                        String              @default("EMITIDA") // EMITIDA | ANULADA
+  issuedAt                      DateTime
+  issueDateHonduras             String              // YYYY-MM-DD
+  emissionPointId               String
+  emissionPoint                 EmissionPoint       @relation(fields: [emissionPointId], references: [id])
+  caiAuthorizationId            String
+  caiAuthorization              CaiAuthorization    @relation(fields: [caiAuthorizationId], references: [id])
+  customerId                    String?
+  customer                      Customer?           @relation(fields: [customerId], references: [id])
+  cashSessionId                 String?
+  cashSession                   CashSession?        @relation(fields: [cashSessionId], references: [id])
+  userId                        String
+  user                          User                @relation(fields: [userId], references: [id])
+
+  // Snapshot inmutable del emisor al emitir
+  issuerRtn                     String
+  issuerLegalName               String
+  issuerTradeName               String
+  issuerHeadquartersAddress     String
+  issuerEstablishmentCode       String
+  issuerEstablishmentAddress    String
+  issuerEmissionPointCode       String
+  issuerPhone                   String
+  issuerEmail                   String
+  issuerModality                String
+  issuerPrinterName             String?
+  issuerPrinterRtn              String?
+  issuerPrinterCertificate      String?
+
+  // Snapshot inmutable del CAI al emitir
+  caiSnapshot                   String
+  caiRangeStartFormatted        String
+  caiRangeEndFormatted          String
+  caiExpirationDate             String
+
+  // Snapshot inmutable del cliente y exoneración
+  customerTypeSnapshot          String
+  customerNameSnapshot          String
+  customerRtnSnapshot           String?
+  customerIdTypeSnapshot        String?
+  customerIdNumberSnapshot      String?
+  customerAddressSnapshot       String?
+  exemptPurchaseOrderNumber     String?
+  exoneratedRegistryCertificate String?
+  sagRegistryNumber             String?
+
+  // Totales exactos en centavos
+  currency                      String              @default("HNL")
+  exchangeRate                  Float?
+  hasElectronicPayment          Boolean             @default(false)
+  grossAmountCents              Int
+  discountsAndRebatesCents      Int
+  subtotalCents                 Int
+  exoneratedAmountCents         Int
+  exemptAmountCents             Int
+  zeroRateAmountCents           Int
+  taxableBase15Cents            Int
+  taxableBase18Cents            Int
+  isv15Cents                    Int
+  isv18Cents                    Int
+  totalTaxCents                 Int
+  totalCents                    Int
+  amountInWords                 String
+  changeCents                   Int                 @default(0)
+  isCreditSale                  Boolean             @default(false)
+
+  // Anulación (no borra ni libera correlativo)
+  cancelledAt                   DateTime?
+  cancellationReason            String?
+  cancelledByUserId             String?
+  isDemo                        Boolean             @default(true)
+
+  lines                         InvoiceLine[]
+  taxSummaries                  InvoiceTaxSummary[]
+  payments                      Payment[]
+  creditNotes                   CreditNote[]
+  debitNotes                    DebitNote[]
+  receivable                    Receivable?
+
+  @@index([issueDateHonduras])
+  @@index([status])
+}
+
+model InvoiceLine {
+  id                          String   @id @default(cuid())
+  invoiceId                   String
+  invoice                     Invoice  @relation(fields: [invoiceId], references: [id])
+  productId                   String?
+  product                     Product? @relation(fields: [productId], references: [id])
+  sku                         String?
+  description                 String
+  quantity                    String   // Decimal exacto como texto
+  unitPriceCents              Int
+  taxTreatment                String
+  priceIncludesIsv            Boolean
+  lineDiscountCents           Int      @default(0)
+  proratedGlobalDiscountCents Int      @default(0)
+  netBaseCents                Int
+  lineIsvCents                Int
+  lineTotalCents              Int
+}
+
+model InvoiceTaxSummary {
+  id               String  @id @default(cuid())
+  invoiceId        String
+  invoice          Invoice @relation(fields: [invoiceId], references: [id])
+  taxTreatment     String
+  taxableBaseCents Int
+  taxRatePercent   Int
+  taxAmountCents   Int
+}
+
+model Payment {
+  id            String       @id @default(cuid())
+  invoiceId     String
+  invoice       Invoice      @relation(fields: [invoiceId], references: [id])
+  cashSessionId String?
+  cashSession   CashSession? @relation(fields: [cashSessionId], references: [id])
+  method        String       // EFECTIVO | TARJETA | TRANSFERENCIA | CREDITO
+  amountCents   Int
+  reference     String?
+  createdAt     DateTime     @default(now())
+}
+
+model CreditNote {
+  id                       String           @id @default(cuid())
+  documentTypeCode         String           @default("07")
+  documentNumber           String           @unique
+  correlative              Int
+  status                   String           @default("EMITIDA")
+  issuedAt                 DateTime
+  issueDateHonduras        String
+  originInvoiceId          String
+  originInvoice            Invoice          @relation(fields: [originInvoiceId], references: [id])
+  originDocumentNumber     String
+  originCai                String
+  originIssueDate          String
+  caiAuthorizationId       String
+  caiAuthorization         CaiAuthorization @relation(fields: [caiAuthorizationId], references: [id])
+  caiSnapshot              String
+  caiRangeStartFormatted   String
+  caiRangeEndFormatted     String
+  caiExpirationDate        String
+  customerNameSnapshot     String
+  customerRtnSnapshot      String?
+  receiverName             String?
+  receiverId               String?
+  reason                   String
+  restockInventory         Boolean          @default(false)
+  subtotalCents            Int
+  exoneratedAmountCents    Int
+  exemptAmountCents        Int
+  zeroRateAmountCents      Int
+  taxableBase15Cents       Int
+  taxableBase18Cents       Int
+  isv15Cents               Int
+  isv18Cents               Int
+  totalTaxCents            Int
+  totalCents               Int
+  amountInWords            String
+  userId                   String
+  user                     User             @relation(fields: [userId], references: [id])
+  isDemo                   Boolean          @default(true)
+  lines                    NoteLine[]
+
+  @@index([issueDateHonduras])
+}
+
+model DebitNote {
+  id                     String           @id @default(cuid())
+  documentTypeCode       String           @default("08")
+  documentNumber         String           @unique
+  correlative            Int
+  status                 String           @default("EMITIDA")
+  issuedAt               DateTime
+  issueDateHonduras      String
+  originInvoiceId        String
+  originInvoice          Invoice          @relation(fields: [originInvoiceId], references: [id])
+  originDocumentNumber   String
+  originCai              String
+  originIssueDate        String
+  caiAuthorizationId     String
+  caiAuthorization       CaiAuthorization @relation(fields: [caiAuthorizationId], references: [id])
+  caiSnapshot            String
+  caiRangeStartFormatted String
+  caiRangeEndFormatted   String
+  caiExpirationDate      String
+  customerNameSnapshot   String
+  customerRtnSnapshot    String?
+  reason                 String
+  subtotalCents          Int
+  exoneratedAmountCents  Int
+  exemptAmountCents      Int
+  zeroRateAmountCents    Int
+  taxableBase15Cents     Int
+  taxableBase18Cents     Int
+  isv15Cents             Int
+  isv18Cents             Int
+  totalTaxCents          Int
+  totalCents             Int
+  amountInWords          String
+  userId                 String
+  user                   User             @relation(fields: [userId], references: [id])
+  isDemo                 Boolean          @default(true)
+  lines                  NoteLine[]
+
+  @@index([issueDateHonduras])
+}
+
+model NoteLine {
+  id               String      @id @default(cuid())
+  creditNoteId     String?
+  creditNote       CreditNote? @relation(fields: [creditNoteId], references: [id])
+  debitNoteId      String?
+  debitNote        DebitNote?  @relation(fields: [debitNoteId], references: [id])
+  productId        String?
+  product          Product?    @relation(fields: [productId], references: [id])
+  description      String
+  quantity         String
+  unitPriceCents   Int
+  taxTreatment     String
+  priceIncludesIsv Boolean
+  netBaseCents     Int
+  lineIsvCents     Int
+  lineTotalCents   Int
+}
+
+model Receivable {
+  id                  String              @id @default(cuid())
+  invoiceId           String              @unique
+  invoice             Invoice             @relation(fields: [invoiceId], references: [id])
+  customerId          String
+  customer            Customer            @relation(fields: [customerId], references: [id])
+  originalAmountCents Int
+  paidAmountCents     Int                 @default(0)
+  dueDate             String              // YYYY-MM-DD
+  notes               String?
+  createdAt           DateTime            @default(now())
+  payments            ReceivablePayment[]
+}
+
+model ReceivablePayment {
+  id            String       @id @default(cuid())
+  receivableId  String
+  receivable    Receivable   @relation(fields: [receivableId], references: [id])
+  amountCents   Int
+  method        String       // EFECTIVO | TARJETA | TRANSFERENCIA
+  reference     String?
+  paidAt        DateTime     @default(now())
+  userId        String
+  user          User         @relation(fields: [userId], references: [id])
+  cashSessionId String?
+  cashSession   CashSession? @relation(fields: [cashSessionId], references: [id])
+}
+
+model Supplier {
+  id        String     @id @default(cuid())
+  rtn       String     @unique
+  name      String
+  phone     String?
+  email     String?
+  address   String?
+  createdAt DateTime   @default(now())
+  purchases Purchase[]
+}
+
+model Purchase {
+  id                      String   @id @default(cuid())
+  supplierId              String
+  supplier                Supplier @relation(fields: [supplierId], references: [id])
+  documentClass           String   // FA | OC
+  cai                     String?
+  documentNumber          String
+  issueDate               String   // YYYY-MM-DD
+  accountingDate          String   // YYYY-MM-DD
+  oceNumber               String?
+  resolutionNumber        String?
+  exemptAmountCents       Int      @default(0)
+  exoneratedAmountCents   Int      @default(0)
+  taxableBase15Cents      Int      @default(0)
+  taxableBase18Cents      Int      @default(0)
+  isv15Cents              Int      @default(0)
+  isv18Cents              Int      @default(0)
+  totalCents              Int      @default(0)
+  costAmountCents         Int      @default(0)
+  expenseAmountCents      Int      @default(0)
+  nonDeductibleAmountCents Int     @default(0)
+  notes                   String?
+  userId                  String
+  user                    User     @relation(fields: [userId], references: [id])
+  createdAt               DateTime @default(now())
+
+  @@index([accountingDate])
+}
+
+model AuditLogEntry {
+  id           String @id @default(cuid())
+  sequence     Int    @unique
+  eventType    String
+  entityType   String
+  entityId     String
+  payloadJson  String
+  previousHash String
+  hash         String
+  createdAtIso String
+  actorUserId  String?
+  actorName    String?
+}

@@ -1,0 +1,190 @@
+import { z } from "zod";
+
+export const taxTreatmentSchema = z.enum([
+  "GRAVADO_15",
+  "GRAVADO_18",
+  "EXENTO",
+  "EXONERADO",
+  "TASA_CERO",
+]);
+
+export const customerFiscalTypeSchema = z.enum([
+  "CONSUMIDOR_FINAL",
+  "OBLIGADO_TRIBUTARIO",
+  "EXONERADO",
+]);
+
+export const paymentMethodSchema = z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA", "CREDITO"]);
+
+export const emitInvoiceLineSchema = z.object({
+  productId: z.string().optional(),
+  sku: z.string().optional(),
+  description: z.string().trim().min(1, "La descripción es obligatoria."),
+  quantity: z.union([z.number().positive(), z.string().regex(/^\d+(\.\d{1,3})?$/)]),
+  unitPriceCents: z.number().int().nonnegative(),
+  taxTreatment: taxTreatmentSchema,
+  priceIncludesIsv: z.boolean().default(false),
+  lineDiscountCents: z.number().int().nonnegative().default(0),
+});
+
+export const emitInvoiceSchema = z.object({
+  userId: z.string().min(1),
+  emissionPointId: z.string().min(1),
+  cashSessionId: z.string().optional().nullable(),
+  customerId: z.string().optional().nullable(),
+  customerType: customerFiscalTypeSchema,
+  customerName: z.string().trim().optional().nullable(),
+  customerRtn: z.string().trim().optional().nullable(),
+  customerIdType: z.string().trim().optional().nullable(),
+  customerIdNumber: z.string().trim().optional().nullable(),
+  customerAddress: z.string().trim().optional().nullable(),
+  exemptPurchaseOrderNumber: z.string().trim().optional().nullable(),
+  exoneratedRegistryCertificate: z.string().trim().optional().nullable(),
+  sagRegistryNumber: z.string().trim().optional().nullable(),
+  currency: z.string().trim().default("HNL"),
+  exchangeRate: z.number().positive().optional().nullable(),
+  globalDiscountCents: z.number().int().nonnegative().default(0),
+  creditDays: z.number().int().positive().max(365).optional(),
+  lines: z.array(emitInvoiceLineSchema).min(1, "Debe agregar al menos un producto."),
+  payments: z
+    .array(
+      z.object({
+        method: paymentMethodSchema,
+        amountCents: z.number().int().positive(),
+        reference: z.string().trim().optional().nullable(),
+      }),
+    )
+    .min(1, "Debe indicar al menos un pago."),
+});
+
+export type EmitInvoiceDto = z.infer<typeof emitInvoiceSchema>;
+
+export const cancelInvoiceSchema = z.object({
+  invoiceId: z.string().min(1),
+  userId: z.string().min(1),
+  reason: z.string().trim().min(3, "Debe indicar el motivo de la anulación."),
+});
+
+export const emitNoteLineSchema = z.object({
+  productId: z.string().optional().nullable(),
+  description: z.string().trim().min(1),
+  quantity: z.union([z.number().positive(), z.string().regex(/^\d+(\.\d{1,3})?$/)]),
+  unitPriceCents: z.number().int().nonnegative(),
+  taxTreatment: taxTreatmentSchema,
+  priceIncludesIsv: z.boolean().default(false),
+});
+
+export const emitCreditNoteSchema = z.object({
+  originInvoiceId: z.string().min(1),
+  userId: z.string().min(1),
+  reason: z.string().trim().min(3, "El motivo de la nota de crédito es obligatorio."),
+  receiverName: z.string().trim().optional().nullable(),
+  receiverId: z.string().trim().optional().nullable(),
+  restockInventory: z.boolean().default(false),
+  lines: z.array(emitNoteLineSchema).min(1, "Debe detallar al menos una línea."),
+});
+
+export const emitDebitNoteSchema = z.object({
+  originInvoiceId: z.string().min(1),
+  userId: z.string().min(1),
+  reason: z.string().trim().min(3, "El motivo de la nota de débito es obligatorio."),
+  lines: z.array(emitNoteLineSchema).min(1, "Debe detallar al menos una línea."),
+});
+
+export const createCaiAuthorizationSchema = z.object({
+  userId: z.string().min(1),
+  emissionPointId: z.string().min(1),
+  documentTypeCode: z.string().min(2).max(2),
+  cai: z.string().trim().min(1, "El CAI es obligatorio."),
+  rangeStart: z.number().int().min(1).max(99_999_999),
+  rangeEnd: z.number().int().min(1).max(99_999_999),
+  expirationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use formato YYYY-MM-DD."),
+  activateImmediately: z.boolean().default(true),
+});
+
+export const openCashSessionSchema = z.object({
+  userId: z.string().min(1),
+  emissionPointId: z.string().min(1),
+  openingFundCents: z.number().int().nonnegative(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const cashMovementSchema = z.object({
+  cashSessionId: z.string().min(1),
+  userId: z.string().min(1),
+  type: z.enum(["INGRESO", "RETIRO"]),
+  amountCents: z.number().int().positive(),
+  reason: z.string().trim().min(3, "Debe indicar el motivo del movimiento."),
+});
+
+export const closeCashSessionSchema = z.object({
+  cashSessionId: z.string().min(1),
+  userId: z.string().min(1),
+  denominations: z.array(
+    z.object({
+      denominationCents: z.number().int().positive(),
+      quantity: z.number().int().nonnegative(),
+    }),
+  ),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const recordReceivablePaymentSchema = z.object({
+  receivableId: z.string().min(1),
+  userId: z.string().min(1),
+  cashSessionId: z.string().optional().nullable(),
+  amountCents: z.number().int().positive(),
+  method: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA"]),
+  reference: z.string().trim().optional().nullable(),
+});
+
+export const createPurchaseSchema = z.object({
+  userId: z.string().min(1),
+  supplierRtn: z.string().trim().min(1),
+  supplierName: z.string().trim().min(2, "Nombre del proveedor requerido."),
+  documentClass: z.enum(["FA", "OC"]),
+  cai: z.string().trim().optional().nullable(),
+  documentNumber: z.string().trim().min(1, "Número de documento requerido."),
+  issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  accountingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  oceNumber: z.string().trim().optional().nullable(),
+  resolutionNumber: z.string().trim().optional().nullable(),
+  exemptAmountCents: z.number().int().nonnegative().default(0),
+  exoneratedAmountCents: z.number().int().nonnegative().default(0),
+  taxableBase15Cents: z.number().int().nonnegative().default(0),
+  taxableBase18Cents: z.number().int().nonnegative().default(0),
+  costAmountCents: z.number().int().nonnegative().default(0),
+  expenseAmountCents: z.number().int().nonnegative().default(0),
+  nonDeductibleAmountCents: z.number().int().nonnegative().default(0),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const updateFiscalConfigSchema = z.object({
+  userId: z.string().min(1),
+  fiscalMode: z.enum(["CAI_LOCAL", "SAR_ELECTRONIC_739_2026"]),
+  consumerFinalThresholdCents: z.number().int().positive(),
+  caiWarnPercent: z.number().int().min(1).max(99),
+  caiCritPercent: z.number().int().min(1).max(99),
+  caiWarnDays: z.number().int().min(1).max(365),
+  caiCritDays: z.number().int().min(1).max(365),
+  emissionModality: z.enum(["AUTOIMPRESOR", "IMPRENTA"]),
+  printerName: z.string().trim().optional().nullable(),
+  printerRtn: z.string().trim().optional().nullable(),
+  printerCertificate: z.string().trim().optional().nullable(),
+});
+
+export const createCustomerSchema = z.object({
+  customerType: customerFiscalTypeSchema,
+  name: z.string().trim().min(2, "El nombre o razón social es obligatorio."),
+  rtn: z.string().trim().optional().nullable(),
+  idType: z.string().trim().optional().nullable(),
+  idNumber: z.string().trim().optional().nullable(),
+  phone: z.string().trim().optional().nullable(),
+  email: z.string().trim().optional().nullable(),
+  address: z.string().trim().optional().nullable(),
+  exemptPurchaseOrderNumber: z.string().trim().optional().nullable(),
+  exoneratedRegistryCertificate: z.string().trim().optional().nullable(),
+  sagRegistryNumber: z.string().trim().optional().nullable(),
+  creditLimitCents: z.number().int().nonnegative().default(0),
+  creditDays: z.number().int().positive().default(30),
+});
