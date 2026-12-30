@@ -14,6 +14,7 @@ export default async function InventoryPage() {
       products={products.map((p) => ({
         id: p.id,
         sku: p.sku,
+        barcode: p.barcode,
         name: p.name,
         category: p.category,
         unit: p.unit,

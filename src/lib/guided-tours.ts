@@ -68,6 +68,13 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
     pageTitle: "Punto de Venta (POS)",
     steps: [
       {
+        target: "pos-scanner",
+        title: "Escáner continuo con cámara del teléfono",
+        description:
+          "Convierte el teléfono en un lector de códigos de barras para minisúper: lee EAN-13, UPC y Code-128 en modo continuo con sonido beep, vincula códigos nuevos y arma la factura en segundos.",
+        side: "bottom",
+      },
+      {
         target: "pos-catalog",
         title: "Catálogo de productos",
         description:

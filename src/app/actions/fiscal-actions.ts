@@ -41,6 +41,7 @@ import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
 import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
 import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
 import {
+  assignProductBarcodeUseCase,
   closeCashSessionUseCase,
   createCaiAuthorizationUseCase,
   createCustomerUseCase,
@@ -944,6 +945,20 @@ export async function recordFleetExpenseAction(input: {
     const exp = await recordFleetExpenseUseCase(input);
     revalidateAll();
     return { ok: true, data: { id: exp.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function assignProductBarcodeAction(input: {
+  productId: string;
+  userId: string;
+  barcode: string;
+}): Promise<ActionResult<{ id: string; barcode: string | null }>> {
+  try {
+    const updated = await assignProductBarcodeUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, barcode: updated.barcode } };
   } catch (err) {
     return handleActionError(err);
   }

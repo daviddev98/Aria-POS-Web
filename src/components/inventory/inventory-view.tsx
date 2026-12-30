@@ -28,6 +28,7 @@ import { formatLempiras } from "@/domain/sar/money";
 interface ProductRow {
   id: string;
   sku: string;
+  barcode: string | null;
   name: string;
   category: string;
   unit: string;
@@ -50,7 +51,14 @@ export function InventoryView({ products }: { products: ProductRow[] }) {
     return products.filter((p) => {
       if (taxFilter !== "TODOS" && p.taxTreatment !== taxFilter) return false;
       if (onlyLowStock && !isLowStock(p.stockMilliUnits, p.minStockMilliUnits)) return false;
-      if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !p.name.toLowerCase().includes(q) &&
+        !p.sku.toLowerCase().includes(q) &&
+        !(p.barcode && p.barcode.toLowerCase().includes(q))
+      ) {
+        return false;
+      }
       return true;
     });
   }, [products, search, taxFilter, onlyLowStock]);
@@ -84,7 +92,7 @@ export function InventoryView({ products }: { products: ProductRow[] }) {
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filtrar por nombre o SKU..."
+                placeholder="Filtrar por nombre, SKU o código de barras..."
                 className="pl-9"
               />
             </div>
@@ -108,7 +116,7 @@ export function InventoryView({ products }: { products: ProductRow[] }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>SKU</TableHead>
+                  <TableHead>SKU / Código de barras</TableHead>
                   <TableHead>Producto</TableHead>
                   <TableHead>Categoría</TableHead>
                   <TableHead>Tratamiento</TableHead>
@@ -122,7 +130,12 @@ export function InventoryView({ products }: { products: ProductRow[] }) {
                   const low = isLowStock(p.stockMilliUnits, p.minStockMilliUnits);
                   return (
                     <TableRow key={p.id}>
-                      <TableCell className="font-mono text-xs">{p.sku}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        <p className="font-semibold">{p.sku}</p>
+                        {p.barcode && (
+                          <p className="text-[11px] text-muted-foreground">{p.barcode}</p>
+                        )}
+                      </TableCell>
                       <TableCell className="text-sm font-medium">{p.name}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">{p.category}</TableCell>
                       <TableCell>

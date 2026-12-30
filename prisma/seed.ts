@@ -27,6 +27,7 @@ import {
   validateJournalEntryLines,
 } from "../src/domain/accounting/journal-entries";
 import { formatTripCode } from "../src/domain/fleet/transport";
+import { buildHondurasDemoEan13 } from "../src/domain/inventory/barcode";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -291,10 +292,12 @@ async function main() {
   ];
 
   const products = new Map<string, { id: string; sku: string; name: string; unitPriceCents: number; taxTreatment: string; priceIncludesIsv: boolean }>();
-  for (const p of productSeeds) {
+  for (let idx = 0; idx < productSeeds.length; idx += 1) {
+    const p = productSeeds[idx]!;
     const created = await prisma.product.create({
       data: {
         sku: p.sku,
+        barcode: buildHondurasDemoEan13(idx + 1),
         name: p.name,
         category: p.category,
         unit: p.unit,

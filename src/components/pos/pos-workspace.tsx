@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   Clock,
   CreditCard,
   Plus,
   Printer,
   Save,
+  ScanBarcode,
   Search,
   ShieldAlert,
   ShoppingCart,
@@ -21,6 +23,7 @@ import { toast } from "sonner";
 import { createCustomerAction, emitInvoiceAction } from "@/app/actions/fiscal-actions";
 import { CaiTrafficBadge, TaxTreatmentBadge } from "@/components/cai/cai-traffic-badge";
 import { useDemoUser } from "@/components/layout/demo-user-context";
+import { BarcodeScannerModal } from "@/components/pos/barcode-scanner-modal";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +44,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { findProductByScannedCode } from "@/domain/inventory/barcode";
 import { formatMilliUnits } from "@/domain/inventory/stock";
 import { PaymentMethod } from "@/domain/sales/cash-session";
 import { CaiEvaluation } from "@/domain/sar/cai-authorization";
@@ -52,6 +56,7 @@ import { TaxTreatment } from "@/domain/sar/tax";
 interface PosProduct {
   id: string;
   sku: string;
+  barcode: string | null;
   name: string;
   category: string;
   unit: string;
@@ -145,6 +150,8 @@ export function PosWorkspace({
   const router = useRouter();
   const { activeUser } = useDemoUser();
 
+  const [catalogProducts, setCatalogProducts] = useState<PosProduct[]>(products);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [customers, setCustomers] = useState<PosCustomer[]>(initialCustomers);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("TODOS");
@@ -207,19 +214,22 @@ export function PosWorkspace({
   const [creatingCustomer, setCreatingCustomer] = useState(false);
 
   const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.category)));
+    const unique = Array.from(new Set(catalogProducts.map((p) => p.category)));
     return ["TODOS", ...unique];
-  }, [products]);
+  }, [catalogProducts]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
+    return catalogProducts.filter((p) => {
       const matchesCat = selectedCategory === "TODOS" || p.category === selectedCategory;
       const matchesText =
-        q.length === 0 || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+        q.length === 0 ||
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode ? p.barcode.toLowerCase().includes(q) : false);
       return matchesCat && matchesText;
     });
-  }, [products, search, selectedCategory]);
+  }, [catalogProducts, search, selectedCategory]);
 
   // Cálculo fiscal vivo usando el dominio puro
   const liveCalc = useMemo(() => {
@@ -313,6 +323,36 @@ export function PosWorkspace({
 
   const removeCartItem = (productId: string) => {
     setCart((prev) => prev.filter((i) => i.productId !== productId));
+  };
+
+  const addProductById = (productId: string) => {
+    const found = catalogProducts.find((p) => p.id === productId);
+    if (found) addToCart(found);
+  };
+
+  const updateScannerQty = (productId: string, nextQty: number) => {
+    if (nextQty <= 0) {
+      removeCartItem(productId);
+      return;
+    }
+    updateCartItem(productId, { quantity: String(nextQty) });
+  };
+
+  const handleBarcodeAssigned = (productId: string, barcode: string) => {
+    setCatalogProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, barcode } : p)),
+    );
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || !search.trim()) return;
+    const matched = findProductByScannedCode(catalogProducts, search);
+    if (matched) {
+      e.preventDefault();
+      addToCart(matched);
+      setSearch("");
+      toast.success(`${matched.name} agregado al carrito.`);
+    }
   };
 
   const fillExactPayment = () => {
@@ -526,6 +566,16 @@ export function PosWorkspace({
             <CaiTrafficBadge status="BLOQUEADO" />
           )}
           <Button
+            type="button"
+            size="sm"
+            data-tour="pos-scanner"
+            className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-500"
+            onClick={() => setScannerOpen(true)}
+          >
+            <Camera className="h-4 w-4" />
+            Escanear cámara
+          </Button>
+          <Button
             variant="outline"
             size="sm"
             className="gap-1.5"
@@ -571,10 +621,20 @@ export function PosWorkspace({
                   <Input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar producto por nombre o SKU (ej. cemento, cerveza, planta)..."
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="Buscar por nombre, SKU o escanear código de barras + Enter..."
                     className="pl-9"
                   />
                 </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="shrink-0 gap-1.5 border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100"
+                  onClick={() => setScannerOpen(true)}
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                  <span className="sm:hidden lg:inline">Cámara</span>
+                </Button>
                 <Select value={selectedCategory} onValueChange={setSelectedCategory}>
                   <SelectTrigger className="w-full sm:w-52">
                     <SelectValue placeholder="Categoría" />
@@ -602,6 +662,7 @@ export function PosWorkspace({
                       <div className="flex items-start justify-between gap-2">
                         <span className="font-mono text-[11px] text-muted-foreground">
                           {product.sku}
+                          {product.barcode ? ` · ${product.barcode}` : ""}
                         </span>
                         <TaxTreatmentBadge treatment={product.taxTreatment} />
                       </div>
@@ -1273,6 +1334,20 @@ export function PosWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Escáner de cámara continuo estilo minisúper */}
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        userId={activeUser.id}
+        products={catalogProducts}
+        cart={cart}
+        totalCents={totalCents}
+        onAddProduct={addProductById}
+        onUpdateQty={updateScannerQty}
+        onClearCart={() => setCart([])}
+        onBarcodeAssigned={handleBarcodeAssigned}
+      />
     </div>
   );
 }

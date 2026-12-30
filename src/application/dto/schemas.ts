@@ -604,3 +604,9 @@ export const recordFleetExpenseSchema = z.object({
   fuelGallonsMilli: z.number().int().nonnegative().default(0),
   notes: z.string().trim().optional().nullable(),
 });
+
+export const assignProductBarcodeSchema = z.object({
+  productId: z.string().min(1),
+  userId: z.string().min(1),
+  barcode: z.string().trim().min(4, "Código de barras inválido.").max(64),
+});

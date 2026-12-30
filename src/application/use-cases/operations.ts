@@ -1,5 +1,6 @@
 import { Clock, SystemClock } from "@/application/ports/clock";
 import {
+  assignProductBarcodeSchema,
   cashMovementSchema,
   closeCashSessionSchema,
   createCaiAuthorizationSchema,
@@ -11,6 +12,7 @@ import {
   recordReceivablePaymentSchema,
   updateFiscalConfigSchema,
 } from "@/application/dto/schemas";
+import { parseProductBarcode } from "@/domain/inventory/barcode";
 import { calculateCashCloseSummary, calculateCashCountCents } from "@/domain/sales/cash-session";
 import {
   allocatePaymentToInstallments,
@@ -924,5 +926,53 @@ export async function createCustomerUseCase(rawInput: z.infer<typeof createCusto
       creditLimitCents: input.creditLimitCents,
       creditDays: input.creditDays,
     },
+  });
+}
+
+export async function assignProductBarcodeUseCase(
+  rawInput: z.infer<typeof assignProductBarcodeSchema>,
+  clock: Clock = new SystemClock(),
+) {
+  const input = assignProductBarcodeSchema.parse(rawInput);
+  const normalizedBarcode = parseProductBarcode(input.barcode);
+
+  return prisma.$transaction(async (tx) => {
+    const product = await tx.product.findUnique({ where: { id: input.productId } });
+    if (!product) {
+      throw new DomainError("VALIDATION_ERROR", "Producto no encontrado.");
+    }
+
+    const collision = await tx.product.findUnique({ where: { barcode: normalizedBarcode } });
+    if (collision && collision.id !== product.id) {
+      throw new DomainError(
+        "VALIDATION_ERROR",
+        `El código de barras "${normalizedBarcode}" ya está asignado a "${collision.name}".`,
+        { field: "barcode" },
+      );
+    }
+
+    const actor = await tx.user.findUnique({ where: { id: input.userId } });
+    const now = clock.now();
+
+    const updated = await tx.product.update({
+      where: { id: product.id },
+      data: { barcode: normalizedBarcode },
+    });
+
+    await appendAuditEntry(tx, {
+      eventType: "PRODUCT_BARCODE_UPDATED",
+      entityType: "Product",
+      entityId: updated.id,
+      payload: {
+        sku: updated.sku,
+        name: updated.name,
+        barcode: updated.barcode,
+      },
+      createdAt: now,
+      actorUserId: actor?.id ?? null,
+      actorName: actor?.name ?? null,
+    });
+
+    return updated;
   });
 }
