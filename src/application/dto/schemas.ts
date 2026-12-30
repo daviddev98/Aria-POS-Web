@@ -157,6 +157,38 @@ export const createPurchaseSchema = z.object({
   expenseAmountCents: z.number().int().nonnegative().default(0),
   nonDeductibleAmountCents: z.number().int().nonnegative().default(0),
   notes: z.string().trim().optional().nullable(),
+  isCreditPurchase: z.boolean().default(false),
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+});
+
+export const createPayableSchema = z.object({
+  userId: z.string().min(1),
+  supplierId: z.string().optional().nullable(),
+  supplierRtn: z.string().trim().optional().nullable(),
+  supplierName: z.string().trim().optional().nullable(),
+  supplierPhone: z.string().trim().optional().nullable(),
+  purchaseId: z.string().optional().nullable(),
+  documentReference: z.string().trim().min(1, "La referencia del documento es obligatoria."),
+  description: z.string().trim().optional().nullable(),
+  originalAmountCents: z.number().int().positive("El monto debe ser mayor que cero."),
+  issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de emisión inválida."),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de vencimiento inválida."),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const recordPayablePaymentSchema = z.object({
+  payableId: z.string().min(1),
+  userId: z.string().min(1),
+  cashSessionId: z.string().optional().nullable(),
+  amountCents: z.number().int().positive("El monto del pago debe ser mayor que cero."),
+  method: z.enum(["EFECTIVO", "TRANSFERENCIA", "CHEQUE", "TARJETA"]),
+  reference: z.string().trim().optional().nullable(),
+  notes: z.string().trim().optional().nullable(),
+  deductFromCashSession: z.boolean().default(false),
 });
 
 export const updateFiscalConfigSchema = z.object({

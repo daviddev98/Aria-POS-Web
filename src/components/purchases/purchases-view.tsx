@@ -9,6 +9,7 @@ import { useDemoUser } from "@/components/layout/demo-user-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -91,6 +92,8 @@ export function PurchasesView({
   const [exonerated, setExonerated] = useState("");
   const [oce, setOce] = useState("");
   const [resolution, setResolution] = useState("");
+  const [isCreditPurchase, setIsCreditPurchase] = useState(false);
+  const [dueDate, setDueDate] = useState(defaultDateIso);
   const [saving, setSaving] = useState(false);
 
   const handleCreate = async () => {
@@ -127,6 +130,8 @@ export function PurchasesView({
       costAmountCents: exemptCents + exoneratedCents + base15Cents + base18Cents,
       expenseAmountCents: 0,
       nonDeductibleAmountCents: 0,
+      isCreditPurchase,
+      dueDate: isCreditPurchase ? dueDate : null,
     });
     setSaving(false);
 
@@ -135,7 +140,11 @@ export function PurchasesView({
       return;
     }
 
-    toast.success(`Compra registrada (${formatLempiras(res.data.totalCents)}).`);
+    toast.success(
+      isCreditPurchase
+        ? `Compra registrada (${formatLempiras(res.data.totalCents)}) y agregada a Cuentas por Pagar.`
+        : `Compra registrada (${formatLempiras(res.data.totalCents)}).`,
+    );
     setOpen(false);
     setSupplierRtn("");
     setSupplierName("");
@@ -145,6 +154,7 @@ export function PurchasesView({
     setBase18("");
     setExempt("");
     setExonerated("");
+    setIsCreditPurchase(false);
     router.refresh();
   };
 
@@ -343,6 +353,30 @@ export function PurchasesView({
                 <Label className="text-xs">N.º Resolución (opcional)</Label>
                 <Input value={resolution} onChange={(e) => setResolution(e.target.value)} />
               </div>
+            </div>
+
+            <div className="space-y-2 rounded-md border bg-muted/30 p-3">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="purchase-credit"
+                  checked={isCreditPurchase}
+                  onCheckedChange={(v) => setIsCreditPurchase(v === true)}
+                />
+                <Label htmlFor="purchase-credit" className="text-xs font-medium">
+                  Compra al crédito (crear Cuenta por Pagar)
+                </Label>
+              </div>
+              {isCreditPurchase && (
+                <div className="space-y-1 pt-1">
+                  <Label className="text-xs">Fecha de vencimiento *</Label>
+                  <Input
+                    type="date"
+                    className="h-8 text-xs"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter>

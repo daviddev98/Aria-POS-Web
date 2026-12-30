@@ -212,6 +212,33 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  "cuentas-por-pagar": {
+    key: "cuentas-por-pagar",
+    pageTitle: "Cuentas por Pagar",
+    steps: [
+      {
+        target: "cxp-kpis",
+        title: "Resumen de obligaciones",
+        description:
+          "Visualiza el saldo total por pagar a proveedores, montos vencidos, compromisos próximos a vencer en 7 días y cuentas activas.",
+        side: "bottom",
+      },
+      {
+        target: "cxp-actions",
+        title: "Búsqueda y filtros",
+        description:
+          "Filtra obligaciones por proveedor, RTN, número de factura o estado (vencidas, pendientes, parciales o pagadas).",
+        side: "bottom",
+      },
+      {
+        target: "cxp-table",
+        title: "Pagos a proveedores e historial",
+        description:
+          "Registra pagos parciales o totales por transferencia, cheque, efectivo o tarjeta (con opción de descontar de la caja activa) y revisa el historial de desembolsos.",
+        side: "top",
+      },
+    ],
+  },
   inventario: {
     key: "inventario",
     pageTitle: "Inventario",
@@ -374,6 +401,7 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized.startsWith("/facturas/")) return "factura-detalle";
   if (normalized === "/caja") return "caja";
   if (normalized === "/cuentas-por-cobrar") return "cuentas-por-cobrar";
+  if (normalized === "/cuentas-por-pagar") return "cuentas-por-pagar";
   if (normalized === "/inventario") return "inventario";
   if (normalized === "/compras") return "compras";
   if (normalized === "/cai") return "cai";

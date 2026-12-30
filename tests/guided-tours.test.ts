@@ -13,6 +13,7 @@ describe("guided-tours (recorrido guiado por página)", () => {
     expect(resolveTourKeyForPathname("/facturas/cm5abc123")).toBe("factura-detalle");
     expect(resolveTourKeyForPathname("/caja")).toBe("caja");
     expect(resolveTourKeyForPathname("/cuentas-por-cobrar")).toBe("cuentas-por-cobrar");
+    expect(resolveTourKeyForPathname("/cuentas-por-pagar")).toBe("cuentas-por-pagar");
     expect(resolveTourKeyForPathname("/inventario")).toBe("inventario");
     expect(resolveTourKeyForPathname("/compras")).toBe("compras");
     expect(resolveTourKeyForPathname("/cai")).toBe("cai");
@@ -24,7 +25,7 @@ describe("guided-tours (recorrido guiado por página)", () => {
 
   it("todas las guías definidas tienen pasos válidos con título y descripción", () => {
     const keys = Object.keys(GUIDED_TOURS);
-    expect(keys.length).toBe(12);
+    expect(keys.length).toBe(13);
 
     for (const key of keys) {
       const tour = GUIDED_TOURS[key]!;

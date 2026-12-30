@@ -27,6 +27,7 @@ import {
 import { CaiTrafficBadge } from "@/components/cai/cai-traffic-badge";
 import { getPeriodReportsUseCase } from "@/application/use-cases/reports";
 import { formatMilliUnits, isLowStock } from "@/domain/inventory/stock";
+import { evaluatePayable } from "@/domain/sales/payables";
 import { evaluateReceivable } from "@/domain/sales/receivables";
 import {
   evaluateCaiAuthorization,
@@ -57,6 +58,7 @@ export default async function DashboardPage() {
     caiAuthorizations,
     openCashSession,
     receivables,
+    payables,
     products,
     recentInvoices,
   ] = await Promise.all([
@@ -75,6 +77,9 @@ export default async function DashboardPage() {
     }),
     prisma.receivable.findMany({
       include: { customer: true, invoice: true },
+    }),
+    prisma.payable.findMany({
+      include: { supplier: true },
     }),
     prisma.product.findMany({ where: { isActive: true } }),
     prisma.invoice.findMany({
@@ -146,6 +151,18 @@ export default async function DashboardPage() {
         originalAmountCents: r.originalAmountCents,
         paidAmountCents: r.paidAmountCents,
         dueDate: r.dueDate,
+        currentDate: todayIso,
+      }),
+    }))
+    .filter((item) => item.eval.status === "VENCIDA");
+
+  const overduePayables = payables
+    .map((p) => ({
+      pay: p,
+      eval: evaluatePayable({
+        originalAmountCents: p.originalAmountCents,
+        paidAmountCents: p.paidAmountCents,
+        dueDate: p.dueDate,
         currentDate: todayIso,
       }),
     }))
@@ -379,7 +396,7 @@ export default async function DashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Landmark className="h-5 w-5 text-primary" />
-              Cobros vencidos e inventario crítico
+              Cobros, pagos vencidos e inventario
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -410,6 +427,40 @@ export default async function DashboardPage() {
                         </p>
                       </div>
                       <span className="font-bold tabular-nums text-red-900">
+                        {formatLempiras(item.eval.balanceCents)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm font-medium">
+                <span>Cuentas por pagar vencidas ({overduePayables.length})</span>
+                <Link
+                  href="/cuentas-por-pagar"
+                  className="text-xs text-primary hover:underline"
+                >
+                  Ver todas
+                </Link>
+              </div>
+              {overduePayables.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No hay pagos a proveedores vencidos.</p>
+              ) : (
+                <div className="space-y-2">
+                  {overduePayables.map((item) => (
+                    <div
+                      key={item.pay.id}
+                      className="flex items-center justify-between rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-amber-950">{item.pay.supplier.name}</p>
+                        <p className="text-amber-800">
+                          {item.pay.documentReference} · Vencida hace {item.eval.daysOverdue} día(s)
+                        </p>
+                      </div>
+                      <span className="font-bold tabular-nums text-amber-950">
                         {formatLempiras(item.eval.balanceCents)}
                       </span>
                     </div>

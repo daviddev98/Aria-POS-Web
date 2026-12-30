@@ -9,9 +9,11 @@ import {
   closeCashSessionUseCase,
   createCaiAuthorizationUseCase,
   createCustomerUseCase,
+  createPayableUseCase,
   createPurchaseUseCase,
   openCashSessionUseCase,
   recordCashMovementUseCase,
+  recordPayablePaymentUseCase,
   recordReceivablePaymentUseCase,
   toggleCaiAuthorizationActiveUseCase,
   updateFiscalConfigUseCase,
@@ -67,6 +69,7 @@ function revalidateAll() {
   revalidatePath("/cai");
   revalidatePath("/caja");
   revalidatePath("/cuentas-por-cobrar");
+  revalidatePath("/cuentas-por-pagar");
   revalidatePath("/inventario");
   revalidatePath("/compras");
   revalidatePath("/reportes");
@@ -299,11 +302,58 @@ export async function createPurchaseAction(input: {
   expenseAmountCents: number;
   nonDeductibleAmountCents: number;
   notes?: string | null;
+  isCreditPurchase?: boolean;
+  dueDate?: string | null;
 }): Promise<ActionResult<{ id: string; totalCents: number }>> {
   try {
-    const purchase = await createPurchaseUseCase(input);
+    const purchase = await createPurchaseUseCase({
+      ...input,
+      isCreditPurchase: input.isCreditPurchase ?? false,
+    });
     revalidateAll();
     return { ok: true, data: { id: purchase.id, totalCents: purchase.totalCents } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createPayableAction(input: {
+  userId: string;
+  supplierId?: string | null;
+  supplierRtn?: string | null;
+  supplierName?: string | null;
+  supplierPhone?: string | null;
+  purchaseId?: string | null;
+  documentReference: string;
+  description?: string | null;
+  originalAmountCents: number;
+  issueDate: string;
+  dueDate: string;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const payable = await createPayableUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: payable.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recordPayablePaymentAction(input: {
+  payableId: string;
+  userId: string;
+  cashSessionId?: string | null;
+  amountCents: number;
+  method: "EFECTIVO" | "TRANSFERENCIA" | "CHEQUE" | "TARJETA";
+  reference?: string | null;
+  notes?: string | null;
+  deductFromCashSession: boolean;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const payment = await recordPayablePaymentUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: payment.id } };
   } catch (err) {
     return handleActionError(err);
   }

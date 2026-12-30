@@ -4,12 +4,15 @@ import {
   closeCashSessionSchema,
   createCaiAuthorizationSchema,
   createCustomerSchema,
+  createPayableSchema,
   createPurchaseSchema,
   openCashSessionSchema,
+  recordPayablePaymentSchema,
   recordReceivablePaymentSchema,
   updateFiscalConfigSchema,
 } from "@/application/dto/schemas";
 import { calculateCashCloseSummary, calculateCashCountCents } from "@/domain/sales/cash-session";
+import { applyPayablePayment } from "@/domain/sales/payables";
 import { applyReceivablePayment } from "@/domain/sales/receivables";
 import { parseCai } from "@/domain/sar/cai";
 import { parseDocumentNumber } from "@/domain/sar/document-number";
@@ -445,7 +448,234 @@ export async function createPurchaseUseCase(
       actorName: actor?.name ?? null,
     });
 
+    if (input.isCreditPurchase && totalCents > 0) {
+      const dueDate = input.dueDate ?? input.issueDate;
+      const payable = await tx.payable.create({
+        data: {
+          purchaseId: purchase.id,
+          supplierId: supplier.id,
+          documentReference: purchase.documentNumber,
+          description: input.notes ?? `Compra ${purchase.documentClass} ${purchase.documentNumber}`,
+          originalAmountCents: totalCents,
+          paidAmountCents: 0,
+          issueDate: purchase.issueDate,
+          dueDate,
+          notes: input.notes ?? null,
+          createdAt: now,
+        },
+      });
+
+      await appendAuditEntry(tx, {
+        eventType: "PAYABLE_CREATED",
+        entityType: "Payable",
+        entityId: payable.id,
+        payload: {
+          purchaseId: purchase.id,
+          supplierRtn: supplier.rtn,
+          supplierName: supplier.name,
+          documentReference: payable.documentReference,
+          originalAmountCents: payable.originalAmountCents,
+          dueDate: payable.dueDate,
+        },
+        createdAt: now,
+        actorUserId: actor?.id ?? null,
+        actorName: actor?.name ?? null,
+      });
+    }
+
     return purchase;
+  });
+}
+
+export async function createPayableUseCase(
+  rawInput: z.infer<typeof createPayableSchema>,
+  clock: Clock = new SystemClock(),
+) {
+  const input = createPayableSchema.parse(rawInput);
+
+  if (input.dueDate < input.issueDate) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "La fecha de vencimiento no puede ser anterior a la fecha de emisión.",
+      { field: "dueDate" },
+    );
+  }
+
+  return prisma.$transaction(async (tx) => {
+    let supplierId = input.supplierId ?? null;
+    let supplierNameSnapshot = "";
+    let supplierRtnSnapshot = "";
+
+    if (supplierId) {
+      const existingSupplier = await tx.supplier.findUnique({ where: { id: supplierId } });
+      if (!existingSupplier) {
+        throw new DomainError("VALIDATION_ERROR", "Proveedor seleccionado no encontrado.", {
+          field: "supplierId",
+        });
+      }
+      supplierNameSnapshot = existingSupplier.name;
+      supplierRtnSnapshot = existingSupplier.rtn;
+    } else {
+      if (!input.supplierRtn || !input.supplierName || input.supplierName.trim().length < 2) {
+        throw new DomainError(
+          "VALIDATION_ERROR",
+          "Seleccione un proveedor registrado o indique RTN (14 dígitos) y nombre del proveedor.",
+          { field: "supplierRtn" },
+        );
+      }
+      const normalizedRtn = parseRtn(input.supplierRtn, "supplierRtn");
+      const upserted = await tx.supplier.upsert({
+        where: { rtn: normalizedRtn },
+        update: {
+          name: input.supplierName.trim(),
+          ...(input.supplierPhone ? { phone: input.supplierPhone.trim() } : {}),
+        },
+        create: {
+          rtn: normalizedRtn,
+          name: input.supplierName.trim(),
+          phone: input.supplierPhone?.trim() || null,
+        },
+      });
+      supplierId = upserted.id;
+      supplierNameSnapshot = upserted.name;
+      supplierRtnSnapshot = upserted.rtn;
+    }
+
+    if (input.purchaseId) {
+      const existingForPurchase = await tx.payable.findUnique({
+        where: { purchaseId: input.purchaseId },
+      });
+      if (existingForPurchase) {
+        throw new DomainError(
+          "PAYABLE_ALREADY_EXISTS",
+          "Esta compra ya tiene una cuenta por pagar registrada.",
+          { field: "purchaseId" },
+        );
+      }
+    }
+
+    const actor = await tx.user.findUnique({ where: { id: input.userId } });
+    const now = clock.now();
+
+    const payable = await tx.payable.create({
+      data: {
+        purchaseId: input.purchaseId ?? null,
+        supplierId,
+        documentReference: input.documentReference,
+        description: input.description ?? null,
+        originalAmountCents: input.originalAmountCents,
+        paidAmountCents: 0,
+        issueDate: input.issueDate,
+        dueDate: input.dueDate,
+        notes: input.notes ?? null,
+        createdAt: now,
+      },
+      include: { supplier: true },
+    });
+
+    await appendAuditEntry(tx, {
+      eventType: "PAYABLE_CREATED",
+      entityType: "Payable",
+      entityId: payable.id,
+      payload: {
+        supplierRtn: supplierRtnSnapshot,
+        supplierName: supplierNameSnapshot,
+        documentReference: payable.documentReference,
+        originalAmountCents: payable.originalAmountCents,
+        dueDate: payable.dueDate,
+      },
+      createdAt: now,
+      actorUserId: actor?.id ?? null,
+      actorName: actor?.name ?? null,
+    });
+
+    return payable;
+  });
+}
+
+export async function recordPayablePaymentUseCase(
+  rawInput: z.infer<typeof recordPayablePaymentSchema>,
+  clock: Clock = new SystemClock(),
+) {
+  const input = recordPayablePaymentSchema.parse(rawInput);
+
+  return prisma.$transaction(async (tx) => {
+    const payable = await tx.payable.findUnique({
+      where: { id: input.payableId },
+      include: { supplier: true },
+    });
+    if (!payable) {
+      throw new DomainError("VALIDATION_ERROR", "Cuenta por pagar no encontrada.");
+    }
+
+    const balance = payable.originalAmountCents - payable.paidAmountCents;
+    const nextBalance = applyPayablePayment(balance, input.amountCents);
+    const actor = await tx.user.findUnique({ where: { id: input.userId } });
+    const now = clock.now();
+
+    const shouldDeductFromCash =
+      input.method === "EFECTIVO" && input.deductFromCashSession && Boolean(input.cashSessionId);
+
+    if (shouldDeductFromCash && input.cashSessionId) {
+      const openSession = await tx.cashSession.findUnique({
+        where: { id: input.cashSessionId },
+      });
+      if (!openSession || openSession.status !== "ABIERTA") {
+        throw new DomainError(
+          "CASH_SESSION_CLOSED",
+          "El turno de caja seleccionado no está abierto para descontar el pago en efectivo.",
+        );
+      }
+
+      await tx.cashMovement.create({
+        data: {
+          cashSessionId: openSession.id,
+          userId: input.userId,
+          type: "RETIRO",
+          amountCents: input.amountCents,
+          reason: `Pago a proveedor ${payable.supplier.name} (${payable.documentReference})`,
+          createdAt: now,
+        },
+      });
+    }
+
+    const payment = await tx.payablePayment.create({
+      data: {
+        payableId: payable.id,
+        amountCents: input.amountCents,
+        method: input.method,
+        reference: input.reference ?? null,
+        notes: input.notes ?? null,
+        paidAt: now,
+        userId: input.userId,
+        cashSessionId: shouldDeductFromCash ? (input.cashSessionId ?? null) : null,
+      },
+    });
+
+    await tx.payable.update({
+      where: { id: payable.id },
+      data: { paidAmountCents: payable.paidAmountCents + input.amountCents },
+    });
+
+    await appendAuditEntry(tx, {
+      eventType: "PAYABLE_PAYMENT_RECORDED",
+      entityType: "Payable",
+      entityId: payable.id,
+      payload: {
+        supplierName: payable.supplier.name,
+        documentReference: payable.documentReference,
+        amountCents: input.amountCents,
+        method: input.method,
+        reference: input.reference ?? null,
+        deductedFromCashSession: shouldDeductFromCash,
+        remainingBalanceCents: nextBalance,
+      },
+      createdAt: now,
+      actorUserId: actor?.id ?? null,
+      actorName: actor?.name ?? null,
+    });
+
+    return payment;
   });
 }
 

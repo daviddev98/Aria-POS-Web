@@ -21,6 +21,8 @@ async function main() {
 
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
+  await prisma.payablePayment.deleteMany();
+  await prisma.payable.deleteMany();
   await prisma.receivablePayment.deleteMany();
   await prisma.receivable.deleteMany();
   await prisma.noteLine.deleteMany();
@@ -997,6 +999,15 @@ async function main() {
     },
   ];
 
+  const createdPurchases: Array<{
+    id: string;
+    supplierId: string;
+    documentNumber: string;
+    issueDate: string;
+    totalCents: number;
+    notes: string | null;
+  }> = [];
+
   for (const ps of purchaseSeeds) {
     const isv15 = calculateIsvForBase(ps.base15, 15);
     const isv18 = calculateIsvForBase(ps.base18, 18);
@@ -1023,6 +1034,14 @@ async function main() {
         userId: admin.id,
       },
     });
+    createdPurchases.push({
+      id: created.id,
+      supplierId: created.supplierId,
+      documentNumber: created.documentNumber,
+      issueDate: created.issueDate,
+      totalCents: created.totalCents,
+      notes: created.notes,
+    });
     await appendAuditEntry(prisma, {
       eventType: "PURCHASE_RECORDED",
       entityType: "Purchase",
@@ -1036,6 +1055,94 @@ async function main() {
       actorUserId: admin.id,
       actorName: admin.name,
     });
+  }
+
+  // 12. Cuentas por pagar a proveedores (vencida, por vencer parcial, pendiente y pagada)
+  const payableSpecs = [
+    {
+      purchase: createdPurchases[4]!, // Cementos mes anterior -> VENCIDA con abono parcial
+      dueDate: isoDateOffset(now, -6),
+      paidCents: 300_000,
+      paymentMethod: "TRANSFERENCIA",
+      paymentRef: "BAC-PROV-4401",
+    },
+    {
+      purchase: createdPurchases[0]!, // Cervecería -> PARCIAL por vencer en 5 días
+      dueDate: isoDateOffset(now, 5),
+      paidCents: 250_000,
+      paymentMethod: "TRANSFERENCIA",
+      paymentRef: "FICOHSA-PROV-8812",
+    },
+    {
+      purchase: createdPurchases[2]!, // Mayorista Granos -> PENDIENTE vence en 18 días
+      dueDate: isoDateOffset(now, 18),
+      paidCents: 0,
+      paymentMethod: null,
+      paymentRef: null,
+    },
+    {
+      purchase: createdPurchases[3]!, // Servicios Eléctricos -> PAGADA completa
+      dueDate: isoDateOffset(now, 10),
+      paidCents: createdPurchases[3]!.totalCents,
+      paymentMethod: "CHEQUE",
+      paymentRef: "CHQ-00142",
+    },
+  ];
+
+  for (const spec of payableSpecs) {
+    const payable = await prisma.payable.create({
+      data: {
+        purchaseId: spec.purchase.id,
+        supplierId: spec.purchase.supplierId,
+        documentReference: spec.purchase.documentNumber,
+        description: spec.purchase.notes,
+        originalAmountCents: spec.purchase.totalCents,
+        paidAmountCents: spec.paidCents,
+        issueDate: spec.purchase.issueDate,
+        dueDate: spec.dueDate,
+      },
+    });
+
+    await appendAuditEntry(prisma, {
+      eventType: "PAYABLE_CREATED",
+      entityType: "Payable",
+      entityId: payable.id,
+      payload: {
+        documentReference: payable.documentReference,
+        originalAmountCents: payable.originalAmountCents,
+        dueDate: payable.dueDate,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+
+    if (spec.paidCents > 0 && spec.paymentMethod) {
+      await prisma.payablePayment.create({
+        data: {
+          payableId: payable.id,
+          amountCents: spec.paidCents,
+          method: spec.paymentMethod,
+          reference: spec.paymentRef,
+          paidAt: addDays(now, -1),
+          userId: admin.id,
+        },
+      });
+
+      await appendAuditEntry(prisma, {
+        eventType: "PAYABLE_PAYMENT_RECORDED",
+        entityType: "Payable",
+        entityId: payable.id,
+        payload: {
+          documentReference: payable.documentReference,
+          amountCents: spec.paidCents,
+          method: spec.paymentMethod,
+        },
+        createdAt: now,
+        actorUserId: admin.id,
+        actorName: admin.name,
+      });
+    }
   }
 
   console.log("✔ Seed completado con éxito para Aria (Distribuidora La Ceiba, S. de R.L.).");
