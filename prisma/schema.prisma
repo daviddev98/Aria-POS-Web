@@ -473,21 +473,40 @@ model Purchase {
 }
 
 model Payable {
-  id                  String           @id @default(cuid())
-  purchaseId          String?          @unique
-  purchase            Purchase?        @relation(fields: [purchaseId], references: [id])
-  supplierId          String
-  supplier            Supplier         @relation(fields: [supplierId], references: [id])
-  documentReference   String
-  description         String?
-  originalAmountCents Int
-  paidAmountCents     Int              @default(0)
-  issueDate           String           // YYYY-MM-DD
-  dueDate             String           // YYYY-MM-DD
-  notes               String?
-  createdAt           DateTime         @default(now())
-  payments            PayablePayment[]
+  id                   String               @id @default(cuid())
+  purchaseId           String?              @unique
+  purchase             Purchase?            @relation(fields: [purchaseId], references: [id])
+  supplierId           String
+  supplier             Supplier             @relation(fields: [supplierId], references: [id])
+  payableType          String               @default("CORRIENTE") // CORRIENTE | CREDITO
+  documentReference    String
+  description          String?
+  originalAmountCents  Int
+  paidAmountCents      Int                  @default(0)
+  installmentCount     Int                  @default(1)
+  installmentFrequency String?              // MENSUAL | QUINCENAL | SEMANAL
+  interestRateBps      Int                  @default(0) // Tasa en puntos básicos (ej. 1200 = 12.00%)
+  issueDate            String               // YYYY-MM-DD
+  dueDate              String               // YYYY-MM-DD (vencimiento final)
+  notes                String?
+  createdAt            DateTime             @default(now())
+  installments         PayableInstallment[]
+  payments             PayablePayment[]
 
+  @@index([dueDate])
+  @@index([payableType])
+}
+
+model PayableInstallment {
+  id                String  @id @default(cuid())
+  payableId         String
+  payable           Payable @relation(fields: [payableId], references: [id])
+  installmentNumber Int
+  dueDate           String  // YYYY-MM-DD
+  amountCents       Int
+  paidAmountCents   Int     @default(0)
+
+  @@unique([payableId, installmentNumber])
   @@index([dueDate])
 }
 

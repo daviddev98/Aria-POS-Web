@@ -4,6 +4,10 @@ import { formatDocumentNumber } from "../src/domain/sar/document-number";
 import { formatIsoCalendarDate } from "../src/domain/sar/dates";
 import { calculateInvoiceTotals, InvoiceLineInput } from "../src/domain/sar/invoice-calculator";
 import { calculateIsvForBase } from "../src/domain/sar/tax";
+import {
+  allocatePaymentToInstallments,
+  generateInstallmentSchedule,
+} from "../src/domain/sales/payables";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -22,6 +26,7 @@ async function main() {
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
   await prisma.payablePayment.deleteMany();
+  await prisma.payableInstallment.deleteMany();
   await prisma.payable.deleteMany();
   await prisma.receivablePayment.deleteMany();
   await prisma.receivable.deleteMany();
@@ -1143,6 +1148,140 @@ async function main() {
         actorName: admin.name,
       });
     }
+  }
+
+  // 13. Cuentas por pagar AL CRÉDITO (con plan de cuotas, progreso y control de vencimiento)
+  const supEquip = await prisma.supplier.create({
+    data: {
+      rtn: "08019012445566",
+      name: "Equipos Industriales de Honduras, S.A.",
+      phone: "2235-7100",
+    },
+  });
+  const supTech = await prisma.supplier.create({
+    data: {
+      rtn: "05019014778899",
+      name: "Tecnología y Puntos de Venta Centroamérica",
+      phone: "2553-8900",
+    },
+  });
+
+  const creditPayableSeeds = [
+    {
+      supplierId: supEquip.id,
+      documentReference: "CRED-EST-2026-001",
+      description: "Financiamiento de estanterías metálicas y carretillas (6 cuotas mensuales)",
+      originalAmountCents: 4_800_000, // L 48,000.00 -> 6 cuotas de L 8,000.00
+      installmentCount: 6,
+      frequency: "MENSUAL" as const,
+      interestRateBps: 1200, // 12.00%
+      issueDate: isoDateOffset(now, -68),
+      firstDueDate: isoDateOffset(now, -39), // Cuota 1 hace 39d (pagada), Cuota 2 hace ~9d (VENCIDA!)
+      paidPayments: [
+        { amountCents: 800_000, method: "TRANSFERENCIA", ref: "BAC-CRED-101", daysAgo: 38 },
+      ],
+    },
+    {
+      supplierId: sup2.id,
+      documentReference: "CRED-MAT-2026-014",
+      description: "Línea de crédito de materiales de construcción (4 cuotas quincenales)",
+      originalAmountCents: 3_000_000, // L 30,000.00 -> 4 cuotas de L 7,500.00
+      installmentCount: 4,
+      frequency: "QUINCENAL" as const,
+      interestRateBps: 0,
+      issueDate: isoDateOffset(now, -45),
+      firstDueDate: isoDateOffset(now, -39), // Cuotas 1, 2, 3 pagadas (75%), Cuota 4 vence en +6 días!
+      paidPayments: [
+        { amountCents: 750_000, method: "TRANSFERENCIA", ref: "FIC-CRED-201", daysAgo: 39 },
+        { amountCents: 750_000, method: "TRANSFERENCIA", ref: "FIC-CRED-202", daysAgo: 24 },
+        { amountCents: 750_000, method: "CHEQUE", ref: "CHQ-00151", daysAgo: 9 },
+      ],
+    },
+    {
+      supplierId: supTech.id,
+      documentReference: "CRED-POS-2026-008",
+      description: "Crédito impresoras térmicas 80 mm y lectores de código (3 cuotas mensuales)",
+      originalAmountCents: 1_200_000, // L 12,000.00 -> 3/3 pagadas (100% PAGADA)
+      installmentCount: 3,
+      frequency: "MENSUAL" as const,
+      interestRateBps: 0,
+      issueDate: isoDateOffset(now, -95),
+      firstDueDate: isoDateOffset(now, -65),
+      paidPayments: [
+        { amountCents: 400_000, method: "TRANSFERENCIA", ref: "BAC-POS-301", daysAgo: 65 },
+        { amountCents: 400_000, method: "TRANSFERENCIA", ref: "BAC-POS-302", daysAgo: 35 },
+        { amountCents: 400_000, method: "TRANSFERENCIA", ref: "BAC-POS-303", daysAgo: 5 },
+      ],
+    },
+  ];
+
+  for (const cp of creditPayableSeeds) {
+    let schedule = generateInstallmentSchedule({
+      totalAmountCents: cp.originalAmountCents,
+      installmentCount: cp.installmentCount,
+      firstDueDate: cp.firstDueDate,
+      frequency: cp.frequency,
+    });
+    const finalDueDate = schedule[schedule.length - 1]!.dueDate;
+    let totalPaid = 0;
+
+    for (const p of cp.paidPayments) {
+      const allocs = allocatePaymentToInstallments(schedule, p.amountCents);
+      schedule = schedule.map((inst) => {
+        const hit = allocs.find((a) => a.installmentNumber === inst.installmentNumber);
+        return hit ? { ...inst, paidAmountCents: hit.newPaidAmountCents } : inst;
+      });
+      totalPaid += p.amountCents;
+    }
+
+    const creditPayable = await prisma.payable.create({
+      data: {
+        supplierId: cp.supplierId,
+        payableType: "CREDITO",
+        documentReference: cp.documentReference,
+        description: cp.description,
+        originalAmountCents: cp.originalAmountCents,
+        paidAmountCents: totalPaid,
+        installmentCount: cp.installmentCount,
+        installmentFrequency: cp.frequency,
+        interestRateBps: cp.interestRateBps,
+        issueDate: cp.issueDate,
+        dueDate: finalDueDate,
+        installments: {
+          create: schedule.map((inst) => ({
+            installmentNumber: inst.installmentNumber,
+            dueDate: inst.dueDate,
+            amountCents: inst.amountCents,
+            paidAmountCents: inst.paidAmountCents,
+          })),
+        },
+        payments: {
+          create: cp.paidPayments.map((p) => ({
+            amountCents: p.amountCents,
+            method: p.method,
+            reference: p.ref,
+            paidAt: addDays(now, -p.daysAgo),
+            userId: admin.id,
+          })),
+        },
+      },
+    });
+
+    await appendAuditEntry(prisma, {
+      eventType: "PAYABLE_CREATED",
+      entityType: "Payable",
+      entityId: creditPayable.id,
+      payload: {
+        payableType: "CREDITO",
+        documentReference: creditPayable.documentReference,
+        originalAmountCents: creditPayable.originalAmountCents,
+        installmentCount: creditPayable.installmentCount,
+        dueDate: creditPayable.dueDate,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
   }
 
   console.log("✔ Seed completado con éxito para Aria (Distribuidora La Ceiba, S. de R.L.).");

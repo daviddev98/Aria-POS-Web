@@ -94,6 +94,10 @@ export function PurchasesView({
   const [resolution, setResolution] = useState("");
   const [isCreditPurchase, setIsCreditPurchase] = useState(false);
   const [dueDate, setDueDate] = useState(defaultDateIso);
+  const [installmentCount, setInstallmentCount] = useState("1");
+  const [installmentFrequency, setInstallmentFrequency] = useState<
+    "MENSUAL" | "QUINCENAL" | "SEMANAL"
+  >("MENSUAL");
   const [saving, setSaving] = useState(false);
 
   const handleCreate = async () => {
@@ -132,6 +136,8 @@ export function PurchasesView({
       nonDeductibleAmountCents: 0,
       isCreditPurchase,
       dueDate: isCreditPurchase ? dueDate : null,
+      installmentCount: isCreditPurchase ? Number.parseInt(installmentCount || "1", 10) : 1,
+      installmentFrequency,
     });
     setSaving(false);
 
@@ -367,14 +373,45 @@ export function PurchasesView({
                 </Label>
               </div>
               {isCreditPurchase && (
-                <div className="space-y-1 pt-1">
-                  <Label className="text-xs">Fecha de vencimiento *</Label>
-                  <Input
-                    type="date"
-                    className="h-8 text-xs"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                  />
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className="space-y-1">
+                    <Label className="text-xs">1.ª cuota / Vence *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 bg-white text-xs"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">N.º Cuotas</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={120}
+                      className="h-8 bg-white text-xs"
+                      value={installmentCount}
+                      onChange={(e) => setInstallmentCount(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Frecuencia</Label>
+                    <Select
+                      value={installmentFrequency}
+                      onValueChange={(v) =>
+                        setInstallmentFrequency(v as "MENSUAL" | "QUINCENAL" | "SEMANAL")
+                      }
+                    >
+                      <SelectTrigger className="h-8 bg-white text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="MENSUAL">Mensual</SelectItem>
+                        <SelectItem value="QUINCENAL">Quincenal</SelectItem>
+                        <SelectItem value="SEMANAL">Semanal</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               )}
             </div>

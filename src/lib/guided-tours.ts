@@ -217,24 +217,31 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
     pageTitle: "Cuentas por Pagar",
     steps: [
       {
-        target: "cxp-kpis",
-        title: "Resumen de obligaciones",
+        target: "cxp-type-filter",
+        title: "Filtro unificado: Corrientes y Al crédito",
         description:
-          "Visualiza el saldo total por pagar a proveedores, montos vencidos, compromisos próximos a vencer en 7 días y cuentas activas.",
+          "Alterna entre todas tus obligaciones, cuentas corrientes de pago único o cuentas por pagar al crédito con plan de cuotas.",
+        side: "bottom",
+      },
+      {
+        target: "cxp-kpis",
+        title: "Resumen de saldo, mora y progreso",
+        description:
+          "Muestra en vivo el saldo por pagar, el monto vencido, el porcentaje global completado y lo que vence en los próximos 7 días.",
         side: "bottom",
       },
       {
         target: "cxp-actions",
-        title: "Búsqueda y filtros",
+        title: "Búsqueda y filtro por estado",
         description:
-          "Filtra obligaciones por proveedor, RTN, número de factura o estado (vencidas, pendientes, parciales o pagadas).",
+          "Filtra por proveedor, RTN, documento o estado (vencidas, pendientes, parciales o pagadas).",
         side: "bottom",
       },
       {
         target: "cxp-table",
-        title: "Pagos a proveedores e historial",
+        title: "Progreso completado, cuotas y pagos",
         description:
-          "Registra pagos parciales o totales por transferencia, cheque, efectivo o tarjeta (con opción de descontar de la caja activa) y revisa el historial de desembolsos.",
+          "Visualiza la barra de progreso y alertas de mora por cuota. Desde cada fila puedes registrar pagos o abrir el calendario completo de cuotas.",
         side: "top",
       },
     ],

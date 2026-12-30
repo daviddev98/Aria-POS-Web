@@ -304,11 +304,15 @@ export async function createPurchaseAction(input: {
   notes?: string | null;
   isCreditPurchase?: boolean;
   dueDate?: string | null;
+  installmentCount?: number;
+  installmentFrequency?: "MENSUAL" | "QUINCENAL" | "SEMANAL";
 }): Promise<ActionResult<{ id: string; totalCents: number }>> {
   try {
     const purchase = await createPurchaseUseCase({
       ...input,
       isCreditPurchase: input.isCreditPurchase ?? false,
+      installmentCount: input.installmentCount ?? 1,
+      installmentFrequency: input.installmentFrequency ?? "MENSUAL",
     });
     revalidateAll();
     return { ok: true, data: { id: purchase.id, totalCents: purchase.totalCents } };
@@ -324,15 +328,24 @@ export async function createPayableAction(input: {
   supplierName?: string | null;
   supplierPhone?: string | null;
   purchaseId?: string | null;
+  payableType?: "CORRIENTE" | "CREDITO";
   documentReference: string;
   description?: string | null;
   originalAmountCents: number;
+  installmentCount?: number;
+  installmentFrequency?: "MENSUAL" | "QUINCENAL" | "SEMANAL" | null;
+  interestRateBps?: number;
   issueDate: string;
   dueDate: string;
   notes?: string | null;
 }): Promise<ActionResult<{ id: string }>> {
   try {
-    const payable = await createPayableUseCase(input);
+    const payable = await createPayableUseCase({
+      ...input,
+      payableType: input.payableType ?? "CORRIENTE",
+      installmentCount: input.installmentCount ?? 1,
+      interestRateBps: input.interestRateBps ?? 0,
+    });
     revalidateAll();
     return { ok: true, data: { id: payable.id } };
   } catch (err) {

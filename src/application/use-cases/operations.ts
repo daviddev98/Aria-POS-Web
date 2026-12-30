@@ -12,7 +12,11 @@ import {
   updateFiscalConfigSchema,
 } from "@/application/dto/schemas";
 import { calculateCashCloseSummary, calculateCashCountCents } from "@/domain/sales/cash-session";
-import { applyPayablePayment } from "@/domain/sales/payables";
+import {
+  allocatePaymentToInstallments,
+  applyPayablePayment,
+  generateInstallmentSchedule,
+} from "@/domain/sales/payables";
 import { applyReceivablePayment } from "@/domain/sales/receivables";
 import { parseCai } from "@/domain/sar/cai";
 import { parseDocumentNumber } from "@/domain/sar/document-number";
@@ -449,19 +453,41 @@ export async function createPurchaseUseCase(
     });
 
     if (input.isCreditPurchase && totalCents > 0) {
-      const dueDate = input.dueDate ?? input.issueDate;
+      const firstDueDate = input.dueDate ?? input.issueDate;
+      const frequency = input.installmentFrequency ?? "MENSUAL";
+      const installmentCount = input.installmentCount ?? 1;
+      const schedule = generateInstallmentSchedule({
+        totalAmountCents: totalCents,
+        installmentCount,
+        firstDueDate,
+        frequency,
+      });
+      const finalDueDate = schedule[schedule.length - 1]!.dueDate;
+
       const payable = await tx.payable.create({
         data: {
           purchaseId: purchase.id,
           supplierId: supplier.id,
+          payableType: "CREDITO",
           documentReference: purchase.documentNumber,
-          description: input.notes ?? `Compra ${purchase.documentClass} ${purchase.documentNumber}`,
+          description: input.notes ?? `Compra al crédito ${purchase.documentClass} ${purchase.documentNumber}`,
           originalAmountCents: totalCents,
           paidAmountCents: 0,
+          installmentCount,
+          installmentFrequency: frequency,
+          interestRateBps: 0,
           issueDate: purchase.issueDate,
-          dueDate,
+          dueDate: finalDueDate,
           notes: input.notes ?? null,
           createdAt: now,
+          installments: {
+            create: schedule.map((inst) => ({
+              installmentNumber: inst.installmentNumber,
+              dueDate: inst.dueDate,
+              amountCents: inst.amountCents,
+              paidAmountCents: 0,
+            })),
+          },
         },
       });
 
@@ -471,10 +497,12 @@ export async function createPurchaseUseCase(
         entityId: payable.id,
         payload: {
           purchaseId: purchase.id,
+          payableType: "CREDITO",
           supplierRtn: supplier.rtn,
           supplierName: supplier.name,
           documentReference: payable.documentReference,
           originalAmountCents: payable.originalAmountCents,
+          installmentCount,
           dueDate: payable.dueDate,
         },
         createdAt: now,
@@ -500,6 +528,20 @@ export async function createPayableUseCase(
       { field: "dueDate" },
     );
   }
+
+  const isCredit = input.payableType === "CREDITO";
+  const installmentCount = isCredit ? input.installmentCount : 1;
+  const frequency = isCredit ? (input.installmentFrequency ?? "MENSUAL") : null;
+  const schedule = isCredit
+    ? generateInstallmentSchedule({
+        totalAmountCents: input.originalAmountCents,
+        installmentCount,
+        firstDueDate: input.dueDate,
+        frequency: frequency!,
+      })
+    : [];
+  const finalDueDate =
+    isCredit && schedule.length > 0 ? schedule[schedule.length - 1]!.dueDate : input.dueDate;
 
   return prisma.$transaction(async (tx) => {
     let supplierId = input.supplierId ?? null;
@@ -561,16 +603,32 @@ export async function createPayableUseCase(
       data: {
         purchaseId: input.purchaseId ?? null,
         supplierId,
+        payableType: input.payableType,
         documentReference: input.documentReference,
         description: input.description ?? null,
         originalAmountCents: input.originalAmountCents,
         paidAmountCents: 0,
+        installmentCount,
+        installmentFrequency: frequency,
+        interestRateBps: isCredit ? input.interestRateBps : 0,
         issueDate: input.issueDate,
-        dueDate: input.dueDate,
+        dueDate: finalDueDate,
         notes: input.notes ?? null,
         createdAt: now,
+        ...(schedule.length > 0
+          ? {
+              installments: {
+                create: schedule.map((inst) => ({
+                  installmentNumber: inst.installmentNumber,
+                  dueDate: inst.dueDate,
+                  amountCents: inst.amountCents,
+                  paidAmountCents: 0,
+                })),
+              },
+            }
+          : {}),
       },
-      include: { supplier: true },
+      include: { supplier: true, installments: true },
     });
 
     await appendAuditEntry(tx, {
@@ -578,10 +636,12 @@ export async function createPayableUseCase(
       entityType: "Payable",
       entityId: payable.id,
       payload: {
+        payableType: payable.payableType,
         supplierRtn: supplierRtnSnapshot,
         supplierName: supplierNameSnapshot,
         documentReference: payable.documentReference,
         originalAmountCents: payable.originalAmountCents,
+        installmentCount: payable.installmentCount,
         dueDate: payable.dueDate,
       },
       createdAt: now,
@@ -602,7 +662,10 @@ export async function recordPayablePaymentUseCase(
   return prisma.$transaction(async (tx) => {
     const payable = await tx.payable.findUnique({
       where: { id: input.payableId },
-      include: { supplier: true },
+      include: {
+        supplier: true,
+        installments: { orderBy: { installmentNumber: "asc" } },
+      },
     });
     if (!payable) {
       throw new DomainError("VALIDATION_ERROR", "Cuenta por pagar no encontrada.");
@@ -639,6 +702,31 @@ export async function recordPayablePaymentUseCase(
       });
     }
 
+    // Asignar pago en orden FIFO sobre las cuotas si es una cuenta al crédito
+    if (payable.installments.length > 0) {
+      const allocations = allocatePaymentToInstallments(
+        payable.installments.map((inst) => ({
+          installmentNumber: inst.installmentNumber,
+          dueDate: inst.dueDate,
+          amountCents: inst.amountCents,
+          paidAmountCents: inst.paidAmountCents,
+        })),
+        input.amountCents,
+      );
+
+      for (const alloc of allocations) {
+        const targetInst = payable.installments.find(
+          (i) => i.installmentNumber === alloc.installmentNumber,
+        );
+        if (targetInst) {
+          await tx.payableInstallment.update({
+            where: { id: targetInst.id },
+            data: { paidAmountCents: alloc.newPaidAmountCents },
+          });
+        }
+      }
+    }
+
     const payment = await tx.payablePayment.create({
       data: {
         payableId: payable.id,
@@ -662,6 +750,7 @@ export async function recordPayablePaymentUseCase(
       entityType: "Payable",
       entityId: payable.id,
       payload: {
+        payableType: payable.payableType,
         supplierName: payable.supplier.name,
         documentReference: payable.documentReference,
         amountCents: input.amountCents,

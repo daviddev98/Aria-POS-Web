@@ -79,7 +79,10 @@ export default async function DashboardPage() {
       include: { customer: true, invoice: true },
     }),
     prisma.payable.findMany({
-      include: { supplier: true },
+      include: {
+        supplier: true,
+        installments: { orderBy: { installmentNumber: "asc" } },
+      },
     }),
     prisma.product.findMany({ where: { isActive: true } }),
     prisma.invoice.findMany({
@@ -164,6 +167,13 @@ export default async function DashboardPage() {
         paidAmountCents: p.paidAmountCents,
         dueDate: p.dueDate,
         currentDate: todayIso,
+        payableType: p.payableType === "CREDITO" ? "CREDITO" : "CORRIENTE",
+        installments: p.installments.map((inst) => ({
+          installmentNumber: inst.installmentNumber,
+          dueDate: inst.dueDate,
+          amountCents: inst.amountCents,
+          paidAmountCents: inst.paidAmountCents,
+        })),
       }),
     }))
     .filter((item) => item.eval.status === "VENCIDA");

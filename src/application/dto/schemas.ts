@@ -163,6 +163,8 @@ export const createPurchaseSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .nullable(),
+  installmentCount: z.number().int().min(1).max(120).default(1),
+  installmentFrequency: z.enum(["MENSUAL", "QUINCENAL", "SEMANAL"]).default("MENSUAL"),
 });
 
 export const createPayableSchema = z.object({
@@ -172,9 +174,13 @@ export const createPayableSchema = z.object({
   supplierName: z.string().trim().optional().nullable(),
   supplierPhone: z.string().trim().optional().nullable(),
   purchaseId: z.string().optional().nullable(),
+  payableType: z.enum(["CORRIENTE", "CREDITO"]).default("CORRIENTE"),
   documentReference: z.string().trim().min(1, "La referencia del documento es obligatoria."),
   description: z.string().trim().optional().nullable(),
   originalAmountCents: z.number().int().positive("El monto debe ser mayor que cero."),
+  installmentCount: z.number().int().min(1).max(120).default(1),
+  installmentFrequency: z.enum(["MENSUAL", "QUINCENAL", "SEMANAL"]).optional().nullable(),
+  interestRateBps: z.number().int().min(0).max(10000).default(0),
   issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de emisión inválida."),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de vencimiento inválida."),
   notes: z.string().trim().optional().nullable(),
