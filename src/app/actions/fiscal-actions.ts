@@ -29,6 +29,14 @@ import {
   reverseJournalEntryUseCase,
   voidJournalEntryUseCase,
 } from "@/application/use-cases/journal-entries";
+import {
+  createFleetMaintenanceUseCase,
+  createFleetTripUseCase,
+  createFleetUnitUseCase,
+  recordFleetExpenseUseCase,
+  updateFleetMaintenanceStatusUseCase,
+  updateFleetUnitStatusUseCase,
+} from "@/application/use-cases/fleet";
 import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
 import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
 import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
@@ -104,6 +112,7 @@ function revalidateAll() {
   revalidatePath("/estados-financieros");
   revalidatePath("/inventario");
   revalidatePath("/compras");
+  revalidatePath("/transporte");
   revalidatePath("/reportes");
   revalidatePath("/auditoria");
   revalidatePath("/acuerdo-739-2026");
@@ -791,6 +800,149 @@ export async function voidJournalEntryAction(input: {
     const updated = await voidJournalEntryUseCase(input);
     revalidateAll();
     return { ok: true, data: { id: updated.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createFleetUnitAction(input: {
+  userId: string;
+  unitCode: string;
+  plateNumber: string;
+  unitType: "CABEZAL" | "TRAILER" | "CAMION" | "PICKUP" | "CISTERNA";
+  brand: string;
+  model: string;
+  year: number;
+  vin?: string | null;
+  assignedDriver?: string | null;
+  fuelType: "DIESEL" | "GASOLINA" | "NO_APLICA";
+  odometerKm: number;
+  maintenanceIntervalKm: number;
+  lastMaintenanceKm: number;
+  lastMaintenanceDate?: string | null;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; unitCode: string }>> {
+  try {
+    const unit = await createFleetUnitUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: unit.id, unitCode: unit.unitCode } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateFleetUnitStatusAction(input: {
+  fleetUnitId: string;
+  userId: string;
+  status: "ACTIVA" | "EN_MANTENIMIENTO" | "INACTIVA";
+  odometerKm?: number;
+  assignedDriver?: string | null;
+}): Promise<ActionResult<{ id: string; status: string }>> {
+  try {
+    const updated = await updateFleetUnitStatusUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, status: updated.status } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createFleetMaintenanceAction(input: {
+  fleetUnitId: string;
+  userId: string;
+  maintenanceType: "PREVENTIVO" | "CORRECTIVO" | "LLANTAS" | "INSPECCION";
+  status: "PROGRAMADO" | "EN_PROCESO" | "COMPLETADO" | "CANCELADO";
+  scheduledDate: string;
+  completedDate?: string | null;
+  odometerKm: number;
+  workshopName?: string | null;
+  invoiceReference?: string | null;
+  partsCostCents: number;
+  laborCostCents: number;
+  description: string;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const maint = await createFleetMaintenanceUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: maint.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateFleetMaintenanceStatusAction(input: {
+  maintenanceId: string;
+  userId: string;
+  status: "PROGRAMADO" | "EN_PROCESO" | "COMPLETADO" | "CANCELADO";
+  completedDate?: string | null;
+  odometerKm?: number;
+  partsCostCents?: number;
+  laborCostCents?: number;
+  invoiceReference?: string | null;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; status: string }>> {
+  try {
+    const updated = await updateFleetMaintenanceStatusUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, status: updated.status } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createFleetTripAction(input: {
+  fleetUnitId: string;
+  userId: string;
+  driverName: string;
+  origin: string;
+  destination: string;
+  departureDate: string;
+  returnDate?: string | null;
+  status: "EN_RUTA" | "COMPLETADO" | "CANCELADO";
+  startOdometerKm: number;
+  endOdometerKm: number;
+  cargoDescription?: string | null;
+  fuelGallonsMilli: number;
+  fuelCostCents: number;
+  perDiemCents: number;
+  tollsCents: number;
+  otherExpensesCents: number;
+  freightRevenueCents: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; tripCode: string }>> {
+  try {
+    const trip = await createFleetTripUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: trip.id, tripCode: trip.tripCode } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recordFleetExpenseAction(input: {
+  fleetUnitId: string;
+  fleetTripId?: string | null;
+  userId: string;
+  expenseDate: string;
+  category:
+    | "COMBUSTIBLE"
+    | "VIATICOS"
+    | "PEAJES"
+    | "SEGURO_PERMISOS"
+    | "CARGA_DESCARGA"
+    | "OTRO_OPERATIVO";
+  driverName?: string | null;
+  reference?: string | null;
+  description: string;
+  amountCents: number;
+  fuelGallonsMilli: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const exp = await recordFleetExpenseUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: exp.id } };
   } catch (err) {
     return handleActionError(err);
   }

@@ -1,6 +1,7 @@
 export type AppGroupId =
   | "operacion"
   | "comercial"
+  | "transporte"
   | "contabilidad"
   | "cumplimiento"
   | "sistema";
@@ -14,6 +15,7 @@ export type AppModuleId =
   | "cuentas-por-pagar"
   | "inventario"
   | "compras"
+  | "transporte"
   | "bancos"
   | "partidas"
   | "activos-fijos"
@@ -98,6 +100,18 @@ export const APP_MODULE_GROUPS: readonly AppGroupDefinition[] = [
       },
       { id: "inventario", groupId: "comercial", href: "/inventario", label: "Inventario" },
       { id: "compras", groupId: "comercial", href: "/compras", label: "Compras y DMC" },
+    ],
+  },
+  {
+    id: "transporte",
+    label: "Transporte Terrestre",
+    modules: [
+      {
+        id: "transporte",
+        groupId: "transporte",
+        href: "/transporte",
+        label: "Flota y Mantenimientos",
+      },
     ],
   },
   {
@@ -349,7 +363,7 @@ export function applyModulePreset(presetId: ModulePresetId): ModuleVisibilityCon
       return createDefaultModuleVisibilityConfig();
     case "POS_ONLY":
       return normalizeModuleVisibilityConfig({
-        hiddenGroups: ["contabilidad"],
+        hiddenGroups: ["transporte", "contabilidad"],
         hiddenModules: [
           "cuentas-por-cobrar",
           "cuentas-por-pagar",

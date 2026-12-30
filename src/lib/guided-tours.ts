@@ -495,6 +495,33 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  transporte: {
+    key: "transporte",
+    pageTitle: "Transporte Terrestre y Flota",
+    steps: [
+      {
+        target: "flota-kpis",
+        title: "Indicadores de flota y rendimiento",
+        description:
+          "Consolida unidades activas o en taller, rendimiento promedio km/galón, costo total de mantenimientos, viáticos y costos operativos por kilómetro.",
+        side: "bottom",
+      },
+      {
+        target: "flota-units",
+        title: "Unidades y alertas preventivas",
+        description:
+          "Selecciona cualquier cabezal, trailer, camión o pick-up para filtrar su historial y monitorear alertas de mantenimiento por kilometraje.",
+        side: "bottom",
+      },
+      {
+        target: "flota-tabs",
+        title: "Mantenimientos, Viajes/Viáticos y Rendimiento",
+        description:
+          "Gestiona órdenes de taller, registra rutas con combustible y viáticos, ingresa gastos operativos sueltos y compara el rendimiento y margen neto por unidad.",
+        side: "top",
+      },
+    ],
+  },
   configuracion: {
     key: "configuracion",
     pageTitle: "Configuración",
@@ -547,6 +574,7 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized === "/partidas") return "partidas";
   if (normalized === "/activos-fijos") return "activos-fijos";
   if (normalized === "/estados-financieros") return "estados-financieros";
+  if (normalized === "/transporte") return "transporte";
   if (normalized === "/configuracion") return "configuracion";
 
   return null;

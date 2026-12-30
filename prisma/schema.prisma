@@ -113,6 +113,10 @@ model User {
   bankTransactions    BankTransaction[]
   bankReconciliations BankReconciliation[]
   journalEntries      JournalEntry[]
+  fleetUnits          FleetUnit[]
+  fleetMaintenances   FleetMaintenance[]
+  fleetTrips          FleetTrip[]
+  fleetExpenses       FleetExpense[]
 }
 
 model Customer {
@@ -682,6 +686,116 @@ model JournalEntryLine {
 
   @@unique([journalEntryId, lineNumber])
   @@index([accountCode])
+}
+
+model FleetUnit {
+  id                    String             @id @default(cuid())
+  unitCode              String             @unique // CAB-001, TRL-001, CAM-002
+  plateNumber           String             @unique // AAN-4512
+  unitType              String             @default("CABEZAL") // CABEZAL | TRAILER | CAMION | PICKUP | CISTERNA
+  brand                 String
+  model                 String
+  year                  Int
+  vin                   String?
+  assignedDriver        String?
+  fuelType              String             @default("DIESEL") // DIESEL | GASOLINA | NO_APLICA
+  odometerKm            Int                @default(0)
+  maintenanceIntervalKm Int                @default(10000)
+  lastMaintenanceKm     Int                @default(0)
+  lastMaintenanceDate   String?            // YYYY-MM-DD
+  status                String             @default("ACTIVA") // ACTIVA | EN_MANTENIMIENTO | INACTIVA
+  fixedAssetId          String?
+  notes                 String?
+  userId                String
+  user                  User               @relation(fields: [userId], references: [id])
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @default(now()) @updatedAt
+  maintenances          FleetMaintenance[]
+  trips                 FleetTrip[]
+  expenses              FleetExpense[]
+
+  @@index([status])
+  @@index([unitType])
+}
+
+model FleetMaintenance {
+  id               String    @id @default(cuid())
+  fleetUnitId      String
+  fleetUnit        FleetUnit @relation(fields: [fleetUnitId], references: [id])
+  maintenanceType  String    // PREVENTIVO | CORRECTIVO | LLANTAS | INSPECCION
+  status           String    @default("PROGRAMADO") // PROGRAMADO | EN_PROCESO | COMPLETADO | CANCELADO
+  scheduledDate    String    // YYYY-MM-DD
+  completedDate    String?   // YYYY-MM-DD
+  odometerKm       Int
+  nextDueKm        Int?
+  nextDueDate      String?
+  workshopName     String?
+  invoiceReference String?
+  partsCostCents   Int       @default(0)
+  laborCostCents   Int       @default(0)
+  totalCostCents   Int       @default(0)
+  description      String
+  notes            String?
+  userId           String
+  user             User      @relation(fields: [userId], references: [id])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  @@index([fleetUnitId, scheduledDate])
+  @@index([status])
+}
+
+model FleetTrip {
+  id                  String         @id @default(cuid())
+  tripCode            String         @unique // VJ-2026-0001
+  fleetUnitId         String
+  fleetUnit           FleetUnit      @relation(fields: [fleetUnitId], references: [id])
+  driverName          String
+  origin              String
+  destination         String
+  departureDate       String         // YYYY-MM-DD
+  returnDate          String?        // YYYY-MM-DD
+  status              String         @default("COMPLETADO") // EN_RUTA | COMPLETADO | CANCELADO
+  startOdometerKm     Int
+  endOdometerKm       Int
+  distanceKm          Int
+  cargoDescription    String?
+  fuelGallonsMilli    Int            @default(0) // Milésimas de galón (1000 = 1.000 gal)
+  fuelCostCents       Int            @default(0)
+  perDiemCents        Int            @default(0) // Viáticos motorista
+  tollsCents          Int            @default(0) // Peajes y básculas
+  otherExpensesCents  Int            @default(0)
+  freightRevenueCents Int            @default(0) // Ingreso por flete
+  notes               String?
+  userId              String
+  user                User           @relation(fields: [userId], references: [id])
+  createdAt           DateTime       @default(now())
+  expenses            FleetExpense[]
+
+  @@index([fleetUnitId, departureDate])
+  @@index([status])
+}
+
+model FleetExpense {
+  id               String     @id @default(cuid())
+  fleetUnitId      String
+  fleetUnit        FleetUnit  @relation(fields: [fleetUnitId], references: [id])
+  fleetTripId      String?
+  fleetTrip        FleetTrip? @relation(fields: [fleetTripId], references: [id])
+  expenseDate      String     // YYYY-MM-DD
+  category         String     // COMBUSTIBLE | VIATICOS | PEAJES | SEGURO_PERMISOS | CARGA_DESCARGA | OTRO_OPERATIVO
+  driverName       String?
+  reference        String?
+  description      String
+  amountCents      Int
+  fuelGallonsMilli Int        @default(0)
+  notes            String?
+  userId           String
+  user             User       @relation(fields: [userId], references: [id])
+  createdAt        DateTime   @default(now())
+
+  @@index([fleetUnitId, expenseDate])
+  @@index([category])
 }
 
 model AuditLogEntry {

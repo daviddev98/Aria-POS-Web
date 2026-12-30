@@ -26,6 +26,7 @@ import {
   JournalEntryType,
   validateJournalEntryLines,
 } from "../src/domain/accounting/journal-entries";
+import { formatTripCode } from "../src/domain/fleet/transport";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -43,6 +44,10 @@ async function main() {
 
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
+  await prisma.fleetExpense.deleteMany();
+  await prisma.fleetTrip.deleteMany();
+  await prisma.fleetMaintenance.deleteMany();
+  await prisma.fleetUnit.deleteMany();
   await prisma.journalEntryLine.deleteMany();
   await prisma.journalEntry.deleteMany();
   await prisma.bankReconciliation.deleteMany();
@@ -1973,6 +1978,436 @@ async function main() {
       createdAt,
       actorUserId: admin.id,
       actorName: admin.name,
+    });
+  }
+
+  // 17. Módulo de Transporte Terrestre y Flota (Unidades, Mantenimientos, Viajes, Viáticos y Costos)
+  const [unitCab, unitTrl, unitCam, unitPkp] = await Promise.all([
+    prisma.fleetUnit.create({
+      data: {
+        unitCode: "CAB-001",
+        plateNumber: "AAN-4512",
+        unitType: "CABEZAL",
+        brand: "Freightliner",
+        model: "Cascadia DD15",
+        year: 2022,
+        vin: "3AKJHHDR8NSLA4512",
+        assignedDriver: "José Manuel Mejía",
+        fuelType: "DIESEL",
+        odometerKm: 148_800,
+        maintenanceIntervalKm: 10_000,
+        lastMaintenanceKm: 140_000, // Próximo a 150,000 km (faltan 1,200 km -> PROXIMO)
+        lastMaintenanceDate: isoDateOffset(now, -25),
+        status: "ACTIVA",
+        notes: "Unidad principal corredor CA-5 Puerto Cortés — Tegucigalpa — El Amatillo.",
+        userId: admin.id,
+      },
+    }),
+    prisma.fleetUnit.create({
+      data: {
+        unitCode: "TRL-001",
+        plateNumber: "RAE-8821",
+        unitType: "TRAILER",
+        brand: "Utility",
+        model: "Furgón Seco 53 pies",
+        year: 2021,
+        assignedDriver: "José Manuel Mejía",
+        fuelType: "NO_APLICA",
+        odometerKm: 92_500,
+        maintenanceIntervalKm: 15_000,
+        lastMaintenanceKm: 75_000, // Vencido por 2,500 km -> EN_MANTENIMIENTO
+        lastMaintenanceDate: isoDateOffset(now, -95),
+        status: "EN_MANTENIMIENTO",
+        notes: "Furgón de carga seca acoplado a CAB-001.",
+        userId: admin.id,
+      },
+    }),
+    prisma.fleetUnit.create({
+      data: {
+        unitCode: "CAM-002",
+        plateNumber: "PDI-7290",
+        unitType: "CAMION",
+        brand: "Hino",
+        model: "Serie 500 GH8J",
+        year: 2023,
+        vin: "JHDFGH8J9PSS7290",
+        assignedDriver: "Marco Antonio Reyes",
+        fuelType: "DIESEL",
+        odometerKm: 64_300,
+        maintenanceIntervalKm: 10_000,
+        lastMaintenanceKm: 60_000,
+        lastMaintenanceDate: isoDateOffset(now, -18),
+        status: "ACTIVA",
+        notes: "Distribución interurbana zona norte y centro.",
+        userId: admin.id,
+      },
+    }),
+    prisma.fleetUnit.create({
+      data: {
+        unitCode: "PKP-001",
+        plateNumber: "HAF-3104",
+        unitType: "PICKUP",
+        brand: "Toyota",
+        model: "Hilux 4x2 Diésel",
+        year: 2024,
+        assignedDriver: "Luis Fernando Castro",
+        fuelType: "DIESEL",
+        odometerKm: 31_200,
+        maintenanceIntervalKm: 5_000,
+        lastMaintenanceKm: 30_000,
+        lastMaintenanceDate: isoDateOffset(now, -12),
+        status: "ACTIVA",
+        notes: "Entregas exprés y auxilio vial de flota.",
+        userId: admin.id,
+      },
+    }),
+  ]);
+
+  for (const unit of [unitCab, unitTrl, unitCam, unitPkp]) {
+    await appendAuditEntry(prisma, {
+      eventType: "FLEET_UNIT_CREATED",
+      entityType: "FleetUnit",
+      entityId: unit.id,
+      payload: {
+        unitCode: unit.unitCode,
+        plateNumber: unit.plateNumber,
+        unitType: unit.unitType,
+        odometerKm: unit.odometerKm,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
+
+  // Mantenimientos de flota (completados, en proceso y programados)
+  const fleetMaints = [
+    {
+      fleetUnitId: unitCab.id,
+      maintenanceType: "PREVENTIVO",
+      status: "COMPLETADO",
+      scheduledDate: isoDateOffset(now, -25),
+      completedDate: isoDateOffset(now, -25),
+      odometerKm: 140_000,
+      nextDueKm: 150_000,
+      workshopName: "Taller Diésel Centroamericano",
+      invoiceReference: "000-001-01-00048102",
+      partsCostCents: 920_000, // L 9,200.00
+      laborCostCents: 360_000, // L 3,600.00
+      description: "Servicio preventivo 140k km: aceite 15W-40, filtros diésel/aire, engrase y frenos",
+    },
+    {
+      fleetUnitId: unitCab.id,
+      maintenanceType: "LLANTAS",
+      status: "PROGRAMADO",
+      scheduledDate: isoDateOffset(now, 6),
+      completedDate: null,
+      odometerKm: 149_500,
+      nextDueKm: null,
+      workshopName: "Llantas y Servicios del Norte",
+      invoiceReference: null,
+      partsCostCents: 1_650_000, // L 16,500.00 (presupuestado)
+      laborCostCents: 200_000, // L 2,000.00
+      description: "Rotación, alineación y reemplazo de 2 llantas de tracción 295/80R22.5",
+    },
+    {
+      fleetUnitId: unitTrl.id,
+      maintenanceType: "CORRECTIVO",
+      status: "EN_PROCESO",
+      scheduledDate: isoDateOffset(now, -2),
+      completedDate: null,
+      odometerKm: 92_500,
+      nextDueKm: 107_500,
+      workshopName: "Frenos y Suspensiones Pesadas S.A.",
+      invoiceReference: "OT-2026-884",
+      partsCostCents: 980_000, // L 9,800.00
+      laborCostCents: 440_000, // L 4,400.00
+      description: "Cambio de cámaras de freno de aire, zapatas, balineras y revisión de quinta rueda",
+    },
+    {
+      fleetUnitId: unitCam.id,
+      maintenanceType: "PREVENTIVO",
+      status: "COMPLETADO",
+      scheduledDate: isoDateOffset(now, -18),
+      completedDate: isoDateOffset(now, -18),
+      odometerKm: 60_000,
+      nextDueKm: 70_000,
+      workshopName: "Servicio Autorizado Hino Honduras",
+      invoiceReference: "001-002-01-00019304",
+      partsCostCents: 515_000, // L 5,150.00
+      laborCostCents: 230_000, // L 2,300.00
+      description: "Mantenimiento preventivo 60k km, cambio de fluidos y limpieza de inyectores",
+    },
+    {
+      fleetUnitId: unitPkp.id,
+      maintenanceType: "INSPECCION",
+      status: "COMPLETADO",
+      scheduledDate: isoDateOffset(now, -12),
+      completedDate: isoDateOffset(now, -12),
+      odometerKm: 30_000,
+      nextDueKm: 35_000,
+      workshopName: "Centro de Inspección Técnica IHTT",
+      invoiceReference: "IHTT-2026-4410",
+      partsCostCents: 180_000, // L 1,800.00
+      laborCostCents: 140_000, // L 1,400.00
+      description: "Revisión físico-mecánica anual, emisión de gases y ajuste de frenos",
+    },
+  ];
+
+  for (const m of fleetMaints) {
+    const totalCostCents = m.partsCostCents + m.laborCostCents;
+    const createdM = await prisma.fleetMaintenance.create({
+      data: {
+        fleetUnitId: m.fleetUnitId,
+        maintenanceType: m.maintenanceType,
+        status: m.status,
+        scheduledDate: m.scheduledDate,
+        completedDate: m.completedDate,
+        odometerKm: m.odometerKm,
+        nextDueKm: m.nextDueKm,
+        workshopName: m.workshopName,
+        invoiceReference: m.invoiceReference,
+        partsCostCents: m.partsCostCents,
+        laborCostCents: m.laborCostCents,
+        totalCostCents,
+        description: m.description,
+        userId: supervisor.id,
+      },
+    });
+    await appendAuditEntry(prisma, {
+      eventType: "FLEET_MAINTENANCE_CREATED",
+      entityType: "FleetMaintenance",
+      entityId: createdM.id,
+      payload: {
+        fleetUnitId: createdM.fleetUnitId,
+        maintenanceType: createdM.maintenanceType,
+        status: createdM.status,
+        totalCostCents: createdM.totalCostCents,
+      },
+      createdAt: now,
+      actorUserId: supervisor.id,
+      actorName: supervisor.name,
+    });
+  }
+
+  // Viajes, combustible, viáticos y costos operativos de ruta
+  const fleetTripSeeds = [
+    {
+      seq: 1,
+      fleetUnitId: unitCab.id,
+      driverName: "José Manuel Mejía",
+      origin: "Puerto Cortés",
+      destination: "Tegucigalpa (Bodega Central)",
+      daysAgo: 16,
+      startKm: 146_600,
+      endKm: 147_220, // 620 km ida y vuelta parcial / corredor
+      cargoDescription: "Contenedor 40' — Ferretería y materiales de construcción",
+      fuelGallonsMilli: 64_500, // 64.50 gal -> ~9.61 km/gal
+      fuelCostCents: 632_100, // L 6,321.00
+      perDiemCents: 180_000, // L 1,800.00 viáticos
+      tollsCents: 112_000, // L 1,120.00 peajes CA-5 + báscula
+      otherExpensesCents: 65_000, // L 650.00 carga/custodia
+      freightRevenueCents: 3_400_000, // L 34,000.00 flete
+    },
+    {
+      seq: 2,
+      fleetUnitId: unitCab.id,
+      driverName: "José Manuel Mejía",
+      origin: "Tegucigalpa",
+      destination: "Frontera El Amatillo / Choluteca",
+      daysAgo: 9,
+      startKm: 147_220,
+      endKm: 147_740, // 520 km ida y vuelta
+      cargoDescription: "Mercadería general exportación centroamericana",
+      fuelGallonsMilli: 52_000, // 52.00 gal -> 10.00 km/gal
+      fuelCostCents: 509_600,
+      perDiemCents: 210_000, // L 2,100.00 viáticos (pernocta frontera)
+      tollsCents: 84_000,
+      otherExpensesCents: 95_000, // trámites aduaneros menores
+      freightRevenueCents: 2_950_000,
+    },
+    {
+      seq: 3,
+      fleetUnitId: unitCab.id,
+      driverName: "José Manuel Mejía",
+      origin: "San Pedro Sula",
+      destination: "Tegucigalpa",
+      daysAgo: 4,
+      startKm: 148_260,
+      endKm: 148_800, // 540 km
+      cargoDescription: "Abarrotes mayoristas y bebidas",
+      fuelGallonsMilli: 55_000, // 55.00 gal -> 9.82 km/gal
+      fuelCostCents: 539_000,
+      perDiemCents: 165_000,
+      tollsCents: 96_000,
+      otherExpensesCents: 40_000,
+      freightRevenueCents: 3_100_000,
+    },
+    {
+      seq: 4,
+      fleetUnitId: unitCam.id,
+      driverName: "Marco Antonio Reyes",
+      origin: "Tegucigalpa",
+      destination: "Comayagua — Siguatepeque — La Paz",
+      daysAgo: 11,
+      startKm: 63_480,
+      endKm: 63_890, // 410 km
+      cargoDescription: "Ruta comercial distribuidores zona central",
+      fuelGallonsMilli: 24_000, // 24.00 gal -> 17.08 km/gal
+      fuelCostCents: 235_200,
+      perDiemCents: 95_000,
+      tollsCents: 44_000,
+      otherExpensesCents: 25_000,
+      freightRevenueCents: 1_650_000,
+    },
+    {
+      seq: 5,
+      fleetUnitId: unitCam.id,
+      driverName: "Marco Antonio Reyes",
+      origin: "Tegucigalpa",
+      destination: "Juticalpa — Catacamas (Olancho)",
+      daysAgo: 3,
+      startKm: 63_890,
+      endKm: 64_300, // 410 km
+      cargoDescription: "Suministros ferreteros y abarrotes Olancho",
+      fuelGallonsMilli: 25_500, // 25.50 gal -> 16.08 km/gal
+      fuelCostCents: 249_900,
+      perDiemCents: 135_000,
+      tollsCents: 0,
+      otherExpensesCents: 35_000,
+      freightRevenueCents: 1_850_000,
+    },
+    {
+      seq: 6,
+      fleetUnitId: unitPkp.id,
+      driverName: "Luis Fernando Castro",
+      origin: "Tegucigalpa (Casa Matriz)",
+      destination: "Danlí — El Paraíso",
+      daysAgo: 2,
+      startKm: 30_960,
+      endKm: 31_200, // 240 km
+      cargoDescription: "Entrega urgente de repuestos y pedidos clientes",
+      fuelGallonsMilli: 7_200, // 7.20 gal -> 33.33 km/gal
+      fuelCostCents: 70_560,
+      perDiemCents: 45_000,
+      tollsCents: 0,
+      otherExpensesCents: 15_000,
+      freightRevenueCents: 680_000,
+    },
+  ];
+
+  for (const t of fleetTripSeeds) {
+    const depDate = isoDateOffset(now, -t.daysAgo);
+    const createdTrip = await prisma.fleetTrip.create({
+      data: {
+        tripCode: formatTripCode(journalYear, t.seq),
+        fleetUnitId: t.fleetUnitId,
+        driverName: t.driverName,
+        origin: t.origin,
+        destination: t.destination,
+        departureDate: depDate,
+        returnDate: isoDateOffset(now, -Math.max(0, t.daysAgo - 1)),
+        status: "COMPLETADO",
+        startOdometerKm: t.startKm,
+        endOdometerKm: t.endKm,
+        distanceKm: t.endKm - t.startKm,
+        cargoDescription: t.cargoDescription,
+        fuelGallonsMilli: t.fuelGallonsMilli,
+        fuelCostCents: t.fuelCostCents,
+        perDiemCents: t.perDiemCents,
+        tollsCents: t.tollsCents,
+        otherExpensesCents: t.otherExpensesCents,
+        freightRevenueCents: t.freightRevenueCents,
+        userId: supervisor.id,
+      },
+    });
+    await appendAuditEntry(prisma, {
+      eventType: "FLEET_TRIP_CREATED",
+      entityType: "FleetTrip",
+      entityId: createdTrip.id,
+      payload: {
+        tripCode: createdTrip.tripCode,
+        fleetUnitId: createdTrip.fleetUnitId,
+        distanceKm: createdTrip.distanceKm,
+        fuelCostCents: createdTrip.fuelCostCents,
+        perDiemCents: createdTrip.perDiemCents,
+      },
+      createdAt: addDays(now, -t.daysAgo),
+      actorUserId: supervisor.id,
+      actorName: supervisor.name,
+    });
+  }
+
+  // Viáticos y gastos operativos adicionales (permisos IHTT, seguros, estiba)
+  const fleetExpenseSeeds = [
+    {
+      fleetUnitId: unitCab.id,
+      daysAgo: 14,
+      category: "SEGURO_PERMISOS",
+      driverName: "José Manuel Mejía",
+      reference: "IHTT-PERM-902",
+      description: "Renovación permiso de explotación de carga pesada IHTT",
+      amountCents: 350_000, // L 3,500.00
+      fuelGallonsMilli: 0,
+    },
+    {
+      fleetUnitId: unitCab.id,
+      daysAgo: 8,
+      category: "VIATICOS",
+      driverName: "José Manuel Mejía",
+      reference: "VIAT-2026-041",
+      description: "Viático extraordinario por espera de descarga en aduana El Amatillo",
+      amountCents: 85_000, // L 850.00
+      fuelGallonsMilli: 0,
+    },
+    {
+      fleetUnitId: unitCam.id,
+      daysAgo: 6,
+      category: "CARGA_DESCARGA",
+      driverName: "Marco Antonio Reyes",
+      reference: "EST-881",
+      description: "Cuadrilla de carga y descarga en bodega Siguatepeque",
+      amountCents: 60_000, // L 600.00
+      fuelGallonsMilli: 0,
+    },
+    {
+      fleetUnitId: unitTrl.id,
+      daysAgo: 10,
+      category: "SEGURO_PERMISOS",
+      driverName: null,
+      reference: "POL-RC-8821",
+      description: "Cuota mensual seguro de responsabilidad civil y carga furgón TRL-001",
+      amountCents: 240_000, // L 2,400.00
+      fuelGallonsMilli: 0,
+    },
+  ];
+
+  for (const exp of fleetExpenseSeeds) {
+    const createdExp = await prisma.fleetExpense.create({
+      data: {
+        fleetUnitId: exp.fleetUnitId,
+        expenseDate: isoDateOffset(now, -exp.daysAgo),
+        category: exp.category,
+        driverName: exp.driverName,
+        reference: exp.reference,
+        description: exp.description,
+        amountCents: exp.amountCents,
+        fuelGallonsMilli: exp.fuelGallonsMilli,
+        userId: supervisor.id,
+      },
+    });
+    await appendAuditEntry(prisma, {
+      eventType: "FLEET_EXPENSE_RECORDED",
+      entityType: "FleetExpense",
+      entityId: createdExp.id,
+      payload: {
+        fleetUnitId: createdExp.fleetUnitId,
+        category: createdExp.category,
+        amountCents: createdExp.amountCents,
+      },
+      createdAt: addDays(now, -exp.daysAgo),
+      actorUserId: supervisor.id,
+      actorName: supervisor.name,
     });
   }
 

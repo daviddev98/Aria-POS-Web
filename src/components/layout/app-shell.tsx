@@ -26,6 +26,7 @@ import {
   ShoppingCart,
   Sparkles,
   Store,
+  Truck,
   UserCircle2,
   Wallet,
 } from "lucide-react";
@@ -67,6 +68,7 @@ const MODULE_ICONS: Readonly<Record<AppModuleId, React.ComponentType<{ className
   "cuentas-por-pagar": CreditCard,
   inventario: Package,
   compras: ReceiptText,
+  transporte: Truck,
   bancos: Banknote,
   partidas: BookText,
   "activos-fijos": Building2,

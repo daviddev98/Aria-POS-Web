@@ -474,3 +474,133 @@ export const voidJournalEntrySchema = z.object({
   userId: z.string().min(1),
   reason: z.string().trim().min(3, "Indique el motivo de anulación."),
 });
+
+export const fleetUnitTypeSchema = z.enum(["CABEZAL", "TRAILER", "CAMION", "PICKUP", "CISTERNA"]);
+export const fleetFuelTypeSchema = z.enum(["DIESEL", "GASOLINA", "NO_APLICA"]);
+export const fleetUnitStatusSchema = z.enum(["ACTIVA", "EN_MANTENIMIENTO", "INACTIVA"]);
+export const maintenanceTypeSchema = z.enum([
+  "PREVENTIVO",
+  "CORRECTIVO",
+  "LLANTAS",
+  "INSPECCION",
+]);
+export const maintenanceStatusSchema = z.enum([
+  "PROGRAMADO",
+  "EN_PROCESO",
+  "COMPLETADO",
+  "CANCELADO",
+]);
+export const fleetTripStatusSchema = z.enum(["EN_RUTA", "COMPLETADO", "CANCELADO"]);
+export const fleetExpenseCategorySchema = z.enum([
+  "COMBUSTIBLE",
+  "VIATICOS",
+  "PEAJES",
+  "SEGURO_PERMISOS",
+  "CARGA_DESCARGA",
+  "OTRO_OPERATIVO",
+]);
+
+export const createFleetUnitSchema = z.object({
+  userId: z.string().min(1),
+  unitCode: z.string().trim().min(2, "El código de unidad es obligatorio (ej. CAB-002)."),
+  plateNumber: z.string().trim().min(4, "La placa es obligatoria."),
+  unitType: fleetUnitTypeSchema.default("CABEZAL"),
+  brand: z.string().trim().min(2, "La marca es obligatoria."),
+  model: z.string().trim().min(1, "El modelo es obligatorio."),
+  year: z.number().int().min(1980).max(2040),
+  vin: z.string().trim().optional().nullable(),
+  assignedDriver: z.string().trim().optional().nullable(),
+  fuelType: fleetFuelTypeSchema.default("DIESEL"),
+  odometerKm: z.number().int().nonnegative().default(0),
+  maintenanceIntervalKm: z.number().int().min(1000).max(200000).default(10000),
+  lastMaintenanceKm: z.number().int().nonnegative().default(0),
+  lastMaintenanceDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const updateFleetUnitStatusSchema = z.object({
+  fleetUnitId: z.string().min(1),
+  userId: z.string().min(1),
+  status: fleetUnitStatusSchema,
+  odometerKm: z.number().int().nonnegative().optional(),
+  assignedDriver: z.string().trim().optional().nullable(),
+});
+
+export const createFleetMaintenanceSchema = z.object({
+  fleetUnitId: z.string().min(1),
+  userId: z.string().min(1),
+  maintenanceType: maintenanceTypeSchema,
+  status: maintenanceStatusSchema.default("PROGRAMADO"),
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha programada inválida."),
+  completedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  odometerKm: z.number().int().nonnegative(),
+  workshopName: z.string().trim().optional().nullable(),
+  invoiceReference: z.string().trim().optional().nullable(),
+  partsCostCents: z.number().int().nonnegative().default(0),
+  laborCostCents: z.number().int().nonnegative().default(0),
+  description: z.string().trim().min(3, "Describa el trabajo de mantenimiento."),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const updateFleetMaintenanceStatusSchema = z.object({
+  maintenanceId: z.string().min(1),
+  userId: z.string().min(1),
+  status: maintenanceStatusSchema,
+  completedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  odometerKm: z.number().int().nonnegative().optional(),
+  partsCostCents: z.number().int().nonnegative().optional(),
+  laborCostCents: z.number().int().nonnegative().optional(),
+  invoiceReference: z.string().trim().optional().nullable(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const createFleetTripSchema = z.object({
+  fleetUnitId: z.string().min(1),
+  userId: z.string().min(1),
+  driverName: z.string().trim().min(2, "Indique el nombre del motorista."),
+  origin: z.string().trim().min(2, "Indique el punto de origen."),
+  destination: z.string().trim().min(2, "Indique el destino."),
+  departureDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de salida inválida."),
+  returnDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  status: fleetTripStatusSchema.default("COMPLETADO"),
+  startOdometerKm: z.number().int().nonnegative(),
+  endOdometerKm: z.number().int().nonnegative(),
+  cargoDescription: z.string().trim().optional().nullable(),
+  fuelGallonsMilli: z.number().int().nonnegative().default(0),
+  fuelCostCents: z.number().int().nonnegative().default(0),
+  perDiemCents: z.number().int().nonnegative().default(0),
+  tollsCents: z.number().int().nonnegative().default(0),
+  otherExpensesCents: z.number().int().nonnegative().default(0),
+  freightRevenueCents: z.number().int().nonnegative().default(0),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const recordFleetExpenseSchema = z.object({
+  fleetUnitId: z.string().min(1),
+  fleetTripId: z.string().optional().nullable(),
+  userId: z.string().min(1),
+  expenseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha del gasto inválida."),
+  category: fleetExpenseCategorySchema,
+  driverName: z.string().trim().optional().nullable(),
+  reference: z.string().trim().optional().nullable(),
+  description: z.string().trim().min(3, "Describa el viático o gasto operativo."),
+  amountCents: z.number().int().positive("El monto debe ser mayor que cero."),
+  fuelGallonsMilli: z.number().int().nonnegative().default(0),
+  notes: z.string().trim().optional().nullable(),
+});
