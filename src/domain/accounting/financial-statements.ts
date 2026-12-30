@@ -27,6 +27,8 @@ export interface IncomeStatementInput {
   costOfSalesCents: Cents;
   operatingExpensesCents: Cents;
   depreciationExpenseCents: Cents;
+  financialIncomeCents?: Cents;
+  financialExpensesCents?: Cents;
   nonDeductibleExpensesCents: Cents;
   socialCapitalCents: Cents;
   priorLegalReserveCents: Cents;
@@ -46,6 +48,9 @@ export interface IncomeStatementResult {
   totalOperatingExpensesCents: Cents;
   operatingIncomeCents: Cents;
   operatingMarginPercent: number;
+  financialIncomeCents: Cents;
+  financialExpensesCents: Cents;
+  incomeBeforeTaxCents: Cents;
   taxableIncomeCents: Cents;
   isr25Cents: Cents;
   solidarityContributionCents: Cents;
@@ -76,11 +81,17 @@ export function buildIncomeStatement(input: IncomeStatementInput): IncomeStateme
     input.depreciationExpenseCents,
   );
   const operatingIncomeCents = subtractMoney(grossProfitCents, totalOperatingExpensesCents);
+  const financialIncomeCents = input.financialIncomeCents ?? 0;
+  const financialExpensesCents = input.financialExpensesCents ?? 0;
+  const incomeBeforeTaxCents = subtractMoney(
+    addMoney(operatingIncomeCents, financialIncomeCents),
+    financialExpensesCents,
+  );
 
   // Renta neta gravable fiscal: suma gastos no deducibles (art. 12 Ley del ISR)
   const taxableIncomeCents =
-    operatingIncomeCents > 0
-      ? addMoney(operatingIncomeCents, input.nonDeductibleExpensesCents)
+    incomeBeforeTaxCents > 0
+      ? addMoney(incomeBeforeTaxCents, input.nonDeductibleExpensesCents)
       : 0;
 
   const isr25Cents =
@@ -107,7 +118,7 @@ export function buildIncomeStatement(input: IncomeStatementInput): IncomeStateme
       : 0;
 
   const totalIncomeTaxCents = addMoney(isr25Cents, solidarityContributionCents);
-  const netIncomeCents = subtractMoney(operatingIncomeCents, totalIncomeTaxCents);
+  const netIncomeCents = subtractMoney(incomeBeforeTaxCents, totalIncomeTaxCents);
 
   // Reserva legal art. 32 Código de Comercio: 5 % de utilidad neta hasta 20 % del capital social
   const legalReserveCapCents = bigIntToSafeCents(
@@ -136,6 +147,9 @@ export function buildIncomeStatement(input: IncomeStatementInput): IncomeStateme
     totalOperatingExpensesCents,
     operatingIncomeCents,
     operatingMarginPercent: safePercent(operatingIncomeCents, netRevenueCents),
+    financialIncomeCents,
+    financialExpensesCents,
+    incomeBeforeTaxCents,
     taxableIncomeCents,
     isr25Cents,
     solidarityContributionCents,
@@ -149,6 +163,8 @@ export function buildIncomeStatement(input: IncomeStatementInput): IncomeStateme
 
 export interface BalanceSheetInput {
   cashAndBanksCents: Cents;
+  cashOnHandCents?: Cents;
+  bankBalancesCents?: Cents;
   accountsReceivableCents: Cents;
   inventoryValueCents: Cents;
   isvDebitCents: Cents;
@@ -167,6 +183,8 @@ export interface BalanceSheetInput {
 
 export interface BalanceSheetResult {
   // Activo Corriente
+  cashOnHandCents: Cents;
+  bankBalancesCents: Cents;
   cashAndBanksCents: Cents;
   accountsReceivableCents: Cents;
   inventoryValueCents: Cents;
@@ -214,12 +232,19 @@ export interface BalanceSheetResult {
  * clasificando activos y pasivos en Corrientes y No Corrientes y verificando Activo = Pasivo + Patrimonio.
  */
 export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult {
+  const bankBalancesCents = input.bankBalancesCents ?? 0;
+  const cashOnHandCents =
+    input.cashOnHandCents !== undefined
+      ? input.cashOnHandCents
+      : subtractMoney(input.cashAndBanksCents, bankBalancesCents);
+  const cashAndBanksCents = addMoney(cashOnHandCents, bankBalancesCents);
+
   const netIsvPosition = subtractMoney(input.isvDebitCents, input.isvCreditCents);
   const isvPayableLiabilityCents = netIsvPosition > 0 ? netIsvPosition : 0;
   const isvTaxCreditAssetCents = netIsvPosition < 0 ? Math.abs(netIsvPosition) : 0;
 
   const totalCurrentAssetsCents = addMoney(
-    addMoney(input.cashAndBanksCents, input.accountsReceivableCents),
+    addMoney(cashAndBanksCents, input.accountsReceivableCents),
     addMoney(input.inventoryValueCents, isvTaxCreditAssetCents),
   );
 
@@ -273,7 +298,9 @@ export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult 
   const debtToAssetsPercent = safePercent(totalLiabilitiesCents, totalAssetsCents);
 
   return {
-    cashAndBanksCents: input.cashAndBanksCents,
+    cashOnHandCents,
+    bankBalancesCents,
+    cashAndBanksCents,
     accountsReceivableCents: input.accountsReceivableCents,
     inventoryValueCents: input.inventoryValueCents,
     isvTaxCreditAssetCents,
@@ -351,10 +378,18 @@ export function buildTrialBalance(
   };
 
   // 1xxx Activos
-  pushAccount("1101", "Efectivo y equivalentes de efectivo", "ACTIVO", balanceSheet.cashAndBanksCents, "DEBIT");
-  pushAccount("1102", "Cuentas por cobrar comerciales", "ACTIVO", balanceSheet.accountsReceivableCents, "DEBIT");
-  pushAccount("1103", "Inventarios de mercadería", "ACTIVO", balanceSheet.inventoryValueCents, "DEBIT");
-  pushAccount("1104", "Crédito fiscal ISV", "ACTIVO", balanceSheet.isvTaxCreditAssetCents, "DEBIT");
+  if (balanceSheet.bankBalancesCents !== 0) {
+    pushAccount("1101", "Efectivo en caja", "ACTIVO", balanceSheet.cashOnHandCents, "DEBIT");
+    pushAccount("1102", "Bancos — cuentas bancarias", "ACTIVO", balanceSheet.bankBalancesCents, "DEBIT");
+    pushAccount("1103", "Cuentas por cobrar comerciales", "ACTIVO", balanceSheet.accountsReceivableCents, "DEBIT");
+    pushAccount("1104", "Inventarios de mercadería", "ACTIVO", balanceSheet.inventoryValueCents, "DEBIT");
+    pushAccount("1105", "Crédito fiscal ISV", "ACTIVO", balanceSheet.isvTaxCreditAssetCents, "DEBIT");
+  } else {
+    pushAccount("1101", "Efectivo y equivalentes de efectivo", "ACTIVO", balanceSheet.cashAndBanksCents, "DEBIT");
+    pushAccount("1102", "Cuentas por cobrar comerciales", "ACTIVO", balanceSheet.accountsReceivableCents, "DEBIT");
+    pushAccount("1103", "Inventarios de mercadería", "ACTIVO", balanceSheet.inventoryValueCents, "DEBIT");
+    pushAccount("1104", "Crédito fiscal ISV", "ACTIVO", balanceSheet.isvTaxCreditAssetCents, "DEBIT");
+  }
   pushAccount("1201", "Propiedad, planta y equipo (costo histórico)", "ACTIVO", balanceSheet.fixedAssetsGrossCents, "DEBIT");
   pushAccount("1209", "Depreciación acumulada de PPE", "ACTIVO", balanceSheet.accumulatedDepreciationCents, "CREDIT");
 
@@ -376,11 +411,13 @@ export function buildTrialBalance(
 
   // 4xxx Ingresos
   pushAccount("4101", "Ventas netas de mercadería y servicios", "INGRESO", incomeStatement.netRevenueCents, "CREDIT");
+  pushAccount("4201", "Ingresos financieros (intereses bancarios)", "INGRESO", incomeStatement.financialIncomeCents, "CREDIT");
 
   // 5xxx Costos y Gastos
   pushAccount("5101", "Costo de ventas", "COSTO_GASTO", incomeStatement.costOfSalesCents, "DEBIT");
   pushAccount("5201", "Gastos generales y de administración", "COSTO_GASTO", incomeStatement.operatingExpensesCents, "DEBIT");
   pushAccount("5202", "Gasto por depreciación de activos fijos", "COSTO_GASTO", incomeStatement.depreciationExpenseCents, "DEBIT");
+  pushAccount("5203", "Gastos financieros y comisiones bancarias", "COSTO_GASTO", incomeStatement.financialExpensesCents, "DEBIT");
   pushAccount("5301", "Gasto por Impuesto Sobre la Renta (ISR)", "COSTO_GASTO", incomeStatement.totalIncomeTaxCents, "DEBIT");
 
   let totalDebitCents = 0;
@@ -420,8 +457,13 @@ export function exportFinancialStatementsCsv(input: {
     ["ESTADO DE RESULTADOS", "5201", "(-) Gastos de operación", "", "", formatPlainDecimal(-input.incomeStatement.operatingExpensesCents)],
     ["ESTADO DE RESULTADOS", "5202", "(-) Gasto por depreciación", "", "", formatPlainDecimal(-input.incomeStatement.depreciationExpenseCents)],
     ["ESTADO DE RESULTADOS", "", "Utilidad operativa", "", "", formatPlainDecimal(input.incomeStatement.operatingIncomeCents)],
+    ["ESTADO DE RESULTADOS", "4201", "(+) Ingresos financieros (bancos)", "", "", formatPlainDecimal(input.incomeStatement.financialIncomeCents)],
+    ["ESTADO DE RESULTADOS", "5203", "(-) Gastos financieros y comisiones bancarias", "", "", formatPlainDecimal(-input.incomeStatement.financialExpensesCents)],
+    ["ESTADO DE RESULTADOS", "", "Utilidad antes de ISR", "", "", formatPlainDecimal(input.incomeStatement.incomeBeforeTaxCents)],
     ["ESTADO DE RESULTADOS", "5301", "(-) ISR (25% + Aportación Solidaria)", "", "", formatPlainDecimal(-input.incomeStatement.totalIncomeTaxCents)],
     ["ESTADO DE RESULTADOS", "", "Utilidad neta del período", "", "", formatPlainDecimal(input.incomeStatement.netIncomeCents)],
+    ["BALANCE GENERAL", "1101", "Efectivo en caja", "", "", formatPlainDecimal(input.balanceSheet.cashOnHandCents)],
+    ["BALANCE GENERAL", "1102", "Bancos — cuentas bancarias", "", "", formatPlainDecimal(input.balanceSheet.bankBalancesCents)],
     ["BALANCE GENERAL", "1100", "Total Activo Corriente", "", "", formatPlainDecimal(input.balanceSheet.totalCurrentAssetsCents)],
     ["BALANCE GENERAL", "1200", "Total Activo No Corriente (PPE neto)", "", "", formatPlainDecimal(input.balanceSheet.totalNonCurrentAssetsCents)],
     ["BALANCE GENERAL", "1000", "TOTAL ACTIVOS", "", "", formatPlainDecimal(input.balanceSheet.totalAssetsCents)],

@@ -7,6 +7,22 @@ import {
   disposeFixedAssetUseCase,
   updateAccountingConfigUseCase,
 } from "@/application/use-cases/accounting";
+import {
+  createBankAccountUseCase,
+  recordBankTransactionUseCase,
+  saveBankReconciliationUseCase,
+  toggleBankAccountActiveUseCase,
+  toggleBankTransactionReconciledUseCase,
+  transferBetweenBankAccountsUseCase,
+  voidBankTransactionUseCase,
+} from "@/application/use-cases/banking";
+import {
+  createUserUseCase,
+  toggleUserActiveUseCase,
+  updateGeneralSettingsUseCase,
+  updateModuleVisibilityUseCase,
+  updateUserUseCase,
+} from "@/application/use-cases/settings";
 import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
 import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
 import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
@@ -68,6 +84,7 @@ function handleActionError(err: unknown): ActionResult<never> {
 }
 
 function revalidateAll() {
+  revalidatePath("/", "layout");
   revalidatePath("/");
   revalidatePath("/pos");
   revalidatePath("/facturas");
@@ -75,6 +92,7 @@ function revalidateAll() {
   revalidatePath("/caja");
   revalidatePath("/cuentas-por-cobrar");
   revalidatePath("/cuentas-por-pagar");
+  revalidatePath("/bancos");
   revalidatePath("/activos-fijos");
   revalidatePath("/estados-financieros");
   revalidatePath("/inventario");
@@ -82,6 +100,7 @@ function revalidateAll() {
   revalidatePath("/reportes");
   revalidatePath("/auditoria");
   revalidatePath("/acuerdo-739-2026");
+  revalidatePath("/configuracion");
 }
 
 export async function emitInvoiceAction(
@@ -277,6 +296,7 @@ export async function recordReceivablePaymentAction(input: {
   receivableId: string;
   userId: string;
   cashSessionId?: string | null;
+  bankAccountId?: string | null;
   amountCents: number;
   method: "EFECTIVO" | "TARJETA" | "TRANSFERENCIA";
   reference?: string | null;
@@ -364,6 +384,7 @@ export async function recordPayablePaymentAction(input: {
   payableId: string;
   userId: string;
   cashSessionId?: string | null;
+  bankAccountId?: string | null;
   amountCents: number;
   method: "EFECTIVO" | "TRANSFERENCIA" | "CHEQUE" | "TARJETA";
   reference?: string | null;
@@ -437,6 +458,264 @@ export async function updateAccountingConfigAction(input: {
     const updated = await updateAccountingConfigUseCase(input);
     revalidateAll();
     return { ok: true, data: { id: updated.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createBankAccountAction(input: {
+  userId: string;
+  accountCode: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  accountType: "CHEQUES" | "AHORRO" | "PLANILLA";
+  openingBalanceCents: number;
+  openingDate: string;
+  isDefault: boolean;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; accountCode: string }>> {
+  try {
+    const account = await createBankAccountUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: account.id, accountCode: account.accountCode } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function toggleBankAccountActiveAction(input: {
+  bankAccountId: string;
+  userId: string;
+  isActive: boolean;
+}): Promise<ActionResult<{ id: string; isActive: boolean }>> {
+  try {
+    const updated = await toggleBankAccountActiveUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, isActive: updated.isActive } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recordBankTransactionAction(input: {
+  bankAccountId: string;
+  userId: string;
+  transactionDate: string;
+  direction: "INGRESO" | "EGRESO";
+  category:
+    | "DEPOSITO_CAJA"
+    | "COBRO_CLIENTE"
+    | "LIQUIDACION_POS"
+    | "TRANSFERENCIA_ENTRADA"
+    | "INTERES_BANCARIO"
+    | "OTRO_INGRESO"
+    | "PAGO_PROVEEDOR"
+    | "PAGO_IMPUESTOS_SAR"
+    | "PAGO_PLANILLA"
+    | "GASTO_OPERATIVO"
+    | "COMISION_BANCARIA"
+    | "RETIRO_A_CAJA"
+    | "TRANSFERENCIA_SALIDA"
+    | "OTRO_EGRESO";
+  paymentInstrument:
+    | "DEPOSITO"
+    | "TRANSFERENCIA"
+    | "CHEQUE"
+    | "TARJETA_POS"
+    | "NOTA_DEBITO_BANCARIA"
+    | "NOTA_CREDITO_BANCARIA";
+  reference?: string | null;
+  counterparty?: string | null;
+  description: string;
+  amountCents: number;
+  isReconciled: boolean;
+  syncCashSessionId?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const created = await recordBankTransactionUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: created.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function transferBetweenBankAccountsAction(input: {
+  fromBankAccountId: string;
+  toBankAccountId: string;
+  userId: string;
+  transactionDate: string;
+  amountCents: number;
+  reference?: string | null;
+  description: string;
+  isReconciled: boolean;
+}): Promise<ActionResult<{ transferGroupId: string }>> {
+  try {
+    const result = await transferBetweenBankAccountsUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { transferGroupId: result.transferGroupId } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function toggleBankTransactionReconciledAction(input: {
+  transactionId: string;
+  userId: string;
+  isReconciled: boolean;
+  reconciledDate?: string | null;
+}): Promise<ActionResult<{ id: string; isReconciled: boolean }>> {
+  try {
+    const updated = await toggleBankTransactionReconciledUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, isReconciled: updated.isReconciled } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function voidBankTransactionAction(input: {
+  transactionId: string;
+  userId: string;
+  reason: string;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const res = await voidBankTransactionUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: res.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function saveBankReconciliationAction(input: {
+  bankAccountId: string;
+  userId: string;
+  cutoffDate: string;
+  statementBalanceCents: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; status: string; differenceCents: number }>> {
+  try {
+    const { saved } = await saveBankReconciliationUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: { id: saved.id, status: saved.status, differenceCents: saved.differenceCents },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateGeneralSettingsAction(input: {
+  userId: string;
+  rtn: string;
+  legalName: string;
+  tradeName: string;
+  headquartersAddress: string;
+  phone: string;
+  email: string;
+  fiscalMode: "CAI_LOCAL" | "SAR_ELECTRONIC_739_2026";
+  emissionModality: "AUTOIMPRESOR" | "IMPRENTA";
+  printerName?: string | null;
+  printerRtn?: string | null;
+  printerCertificate?: string | null;
+  consumerFinalThresholdCents: number;
+  caiWarnPercent: number;
+  caiCritPercent: number;
+  caiWarnDays: number;
+  caiCritDays: number;
+  socialCapitalCents: number;
+  priorLegalReserveCents: number;
+  openingCashCents: number;
+  applySolidarityContribution: boolean;
+  showQuickPosButton: boolean;
+  enableGuidedTours: boolean;
+  isDemoMode: boolean;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const updated = await updateGeneralSettingsUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateModuleVisibilityAction(input: {
+  userId: string;
+  hiddenGroups: string[];
+  hiddenModules: string[];
+  hiddenSections: string[];
+}): Promise<ActionResult<{ hiddenCount: number }>> {
+  try {
+    const { config } = await updateModuleVisibilityUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: {
+        hiddenCount:
+          config.hiddenGroups.length + config.hiddenModules.length + config.hiddenSections.length,
+      },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createUserAction(input: {
+  actorUserId: string;
+  name: string;
+  email: string;
+  role: "ADMINISTRADOR" | "SUPERVISOR" | "CAJERO";
+  phone?: string | null;
+  jobTitle?: string | null;
+  department?: string | null;
+  authProvider: "LOCAL" | "GOOGLE" | "MICROSOFT" | "OIDC";
+  externalAuthId?: string | null;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; email: string }>> {
+  try {
+    const created = await createUserUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: created.id, email: created.email } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateUserAction(input: {
+  actorUserId: string;
+  targetUserId: string;
+  name: string;
+  email: string;
+  role: "ADMINISTRADOR" | "SUPERVISOR" | "CAJERO";
+  phone?: string | null;
+  jobTitle?: string | null;
+  department?: string | null;
+  authProvider: "LOCAL" | "GOOGLE" | "MICROSOFT" | "OIDC";
+  externalAuthId?: string | null;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const updated = await updateUserUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function toggleUserActiveAction(input: {
+  actorUserId: string;
+  targetUserId: string;
+  isActive: boolean;
+}): Promise<ActionResult<{ id: string; isActive: boolean }>> {
+  try {
+    const updated = await toggleUserActiveUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, isActive: updated.isActive } };
   } catch (err) {
     return handleActionError(err);
   }

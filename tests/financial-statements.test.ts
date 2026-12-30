@@ -122,4 +122,55 @@ describe("financial-statements (NIIF PYMES Honduras, ISR 25%, Aportación Solida
     expect(csv).toContain("SUMAS IGUALES");
     expect(csv).toContain("CUADRADA");
   });
+
+  it("integra saldos separados de Caja (1101) y Bancos (1102) e ingresos/gastos financieros manteniendo Debe = Haber", () => {
+    const income = buildIncomeStatement({
+      grossSalesNetOfIsvCents: 30_000_000,
+      salesReturnsCreditNotesCents: 0,
+      salesAdjustmentsDebitNotesCents: 0,
+      costOfSalesCents: 15_000_000,
+      operatingExpensesCents: 4_000_000,
+      depreciationExpenseCents: 1_000_000,
+      financialIncomeCents: 450_000, // intereses bancarios ganados
+      financialExpensesCents: 150_000, // comisiones bancarias
+      nonDeductibleExpensesCents: 0,
+      socialCapitalCents: 150_000_000,
+      priorLegalReserveCents: 12_000_000,
+    });
+
+    expect(income.operatingIncomeCents).toBe(10_000_000);
+    expect(income.incomeBeforeTaxCents).toBe(10_300_000);
+
+    const balance = buildBalanceSheet({
+      cashAndBanksCents: 55_000_000,
+      cashOnHandCents: 12_000_000,
+      bankBalancesCents: 43_000_000,
+      accountsReceivableCents: 10_000_000,
+      inventoryValueCents: 30_000_000,
+      isvDebitCents: 3_000_000,
+      isvCreditCents: 4_000_000, // crédito fiscal a favor
+      fixedAssetsGrossCents: 80_000_000,
+      accumulatedDepreciationCents: 10_000_000,
+      currentPayablesCents: 5_000_000,
+      shortTermCreditPayablesCents: 0,
+      longTermCreditPayablesCents: 0,
+      incomeTaxPayableCents: income.totalIncomeTaxCents,
+      socialCapitalCents: 150_000_000,
+      priorLegalReserveCents: 12_000_000,
+      periodLegalReserveAdditionCents: income.legalReserveAdditionCents,
+      periodNetIncomeCents: income.netIncomeCents,
+    });
+
+    expect(balance.cashOnHandCents).toBe(12_000_000);
+    expect(balance.bankBalancesCents).toBe(43_000_000);
+    expect(balance.isvTaxCreditAssetCents).toBe(1_000_000);
+    expect(balance.isBalanced).toBe(true);
+
+    const trial = buildTrialBalance(balance, income);
+    expect(trial.isBalanced).toBe(true);
+    expect(trial.totalDebitCents).toBe(trial.totalCreditCents);
+    expect(trial.lines.some((l) => l.code === "1102" && l.debitCents === 43_000_000)).toBe(true);
+    expect(trial.lines.some((l) => l.code === "4201" && l.creditCents === 450_000)).toBe(true);
+    expect(trial.lines.some((l) => l.code === "5203" && l.debitCents === 150_000)).toBe(true);
+  });
 });

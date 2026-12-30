@@ -133,6 +133,7 @@ export const recordReceivablePaymentSchema = z.object({
   receivableId: z.string().min(1),
   userId: z.string().min(1),
   cashSessionId: z.string().optional().nullable(),
+  bankAccountId: z.string().optional().nullable(),
   amountCents: z.number().int().positive(),
   method: z.enum(["EFECTIVO", "TARJETA", "TRANSFERENCIA"]),
   reference: z.string().trim().optional().nullable(),
@@ -190,6 +191,7 @@ export const recordPayablePaymentSchema = z.object({
   payableId: z.string().min(1),
   userId: z.string().min(1),
   cashSessionId: z.string().optional().nullable(),
+  bankAccountId: z.string().optional().nullable(),
   amountCents: z.number().int().positive("El monto del pago debe ser mayor que cero."),
   method: z.enum(["EFECTIVO", "TRANSFERENCIA", "CHEQUE", "TARJETA"]),
   reference: z.string().trim().optional().nullable(),
@@ -239,6 +241,103 @@ export const updateAccountingConfigSchema = z.object({
   applySolidarityContribution: z.boolean(),
 });
 
+export const bankAccountTypeSchema = z.enum(["CHEQUES", "AHORRO", "PLANILLA"]);
+export const bankTransactionDirectionSchema = z.enum(["INGRESO", "EGRESO"]);
+export const bankPaymentInstrumentSchema = z.enum([
+  "DEPOSITO",
+  "TRANSFERENCIA",
+  "CHEQUE",
+  "TARJETA_POS",
+  "NOTA_DEBITO_BANCARIA",
+  "NOTA_CREDITO_BANCARIA",
+]);
+export const bankTransactionCategorySchema = z.enum([
+  "DEPOSITO_CAJA",
+  "COBRO_CLIENTE",
+  "LIQUIDACION_POS",
+  "TRANSFERENCIA_ENTRADA",
+  "INTERES_BANCARIO",
+  "OTRO_INGRESO",
+  "PAGO_PROVEEDOR",
+  "PAGO_IMPUESTOS_SAR",
+  "PAGO_PLANILLA",
+  "GASTO_OPERATIVO",
+  "COMISION_BANCARIA",
+  "RETIRO_A_CAJA",
+  "TRANSFERENCIA_SALIDA",
+  "OTRO_EGRESO",
+]);
+
+export const createBankAccountSchema = z.object({
+  userId: z.string().min(1),
+  accountCode: z.string().trim().min(3, "El código contable es obligatorio (ej. 1102-04)."),
+  bankName: z.string().trim().min(2, "Seleccione o ingrese el nombre del banco."),
+  accountName: z.string().trim().min(3, "El alias o nombre de cuenta es obligatorio."),
+  accountNumber: z.string().trim().min(4, "El número de cuenta es obligatorio."),
+  accountType: bankAccountTypeSchema.default("CHEQUES"),
+  openingBalanceCents: z.number().int().nonnegative().default(0),
+  openingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de apertura inválida."),
+  isDefault: z.boolean().default(false),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const toggleBankAccountActiveSchema = z.object({
+  bankAccountId: z.string().min(1),
+  userId: z.string().min(1),
+  isActive: z.boolean(),
+});
+
+export const recordBankTransactionSchema = z.object({
+  bankAccountId: z.string().min(1),
+  userId: z.string().min(1),
+  transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha del movimiento inválida."),
+  direction: bankTransactionDirectionSchema,
+  category: bankTransactionCategorySchema,
+  paymentInstrument: bankPaymentInstrumentSchema,
+  reference: z.string().trim().optional().nullable(),
+  counterparty: z.string().trim().optional().nullable(),
+  description: z.string().trim().min(3, "La descripción del movimiento es obligatoria."),
+  amountCents: z.number().int().positive("El monto debe ser mayor que cero."),
+  isReconciled: z.boolean().default(false),
+  syncCashSessionId: z.string().optional().nullable(),
+});
+
+export const transferBetweenBankAccountsSchema = z.object({
+  fromBankAccountId: z.string().min(1),
+  toBankAccountId: z.string().min(1),
+  userId: z.string().min(1),
+  transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha del traspaso inválida."),
+  amountCents: z.number().int().positive("El monto a transferir debe ser mayor que cero."),
+  reference: z.string().trim().optional().nullable(),
+  description: z.string().trim().min(3, "El concepto del traspaso es obligatorio."),
+  isReconciled: z.boolean().default(false),
+});
+
+export const toggleBankTransactionReconciledSchema = z.object({
+  transactionId: z.string().min(1),
+  userId: z.string().min(1),
+  isReconciled: z.boolean(),
+  reconciledDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+});
+
+export const voidBankTransactionSchema = z.object({
+  transactionId: z.string().min(1),
+  userId: z.string().min(1),
+  reason: z.string().trim().min(3, "Indique el motivo de anulación."),
+});
+
+export const saveBankReconciliationSchema = z.object({
+  bankAccountId: z.string().min(1),
+  userId: z.string().min(1),
+  cutoffDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de corte inválida."),
+  statementBalanceCents: z.number().int(),
+  notes: z.string().trim().optional().nullable(),
+});
+
 export const updateFiscalConfigSchema = z.object({
   userId: z.string().min(1),
   fiscalMode: z.enum(["CAI_LOCAL", "SAR_ELECTRONIC_739_2026"]),
@@ -267,4 +366,74 @@ export const createCustomerSchema = z.object({
   sagRegistryNumber: z.string().trim().optional().nullable(),
   creditLimitCents: z.number().int().nonnegative().default(0),
   creditDays: z.number().int().positive().default(30),
+});
+
+export const userRoleSchema = z.enum(["ADMINISTRADOR", "SUPERVISOR", "CAJERO"]);
+export const authProviderSchema = z.enum(["LOCAL", "GOOGLE", "MICROSOFT", "OIDC"]);
+
+export const updateGeneralSettingsSchema = z.object({
+  userId: z.string().min(1),
+  rtn: z.string().trim().min(14, "El RTN debe tener 14 dígitos."),
+  legalName: z.string().trim().min(3, "La razón social es obligatoria."),
+  tradeName: z.string().trim().min(2, "El nombre comercial es obligatorio."),
+  headquartersAddress: z.string().trim().min(5, "La dirección casa matriz es obligatoria."),
+  phone: z.string().trim().min(4, "El teléfono es obligatorio."),
+  email: z.string().trim().email("Correo electrónico inválido."),
+  fiscalMode: z.enum(["CAI_LOCAL", "SAR_ELECTRONIC_739_2026"]),
+  emissionModality: z.enum(["AUTOIMPRESOR", "IMPRENTA"]),
+  printerName: z.string().trim().optional().nullable(),
+  printerRtn: z.string().trim().optional().nullable(),
+  printerCertificate: z.string().trim().optional().nullable(),
+  consumerFinalThresholdCents: z.number().int().positive(),
+  caiWarnPercent: z.number().int().min(1).max(99),
+  caiCritPercent: z.number().int().min(1).max(99),
+  caiWarnDays: z.number().int().min(1).max(365),
+  caiCritDays: z.number().int().min(1).max(365),
+  socialCapitalCents: z.number().int().nonnegative(),
+  priorLegalReserveCents: z.number().int().nonnegative(),
+  openingCashCents: z.number().int().nonnegative(),
+  applySolidarityContribution: z.boolean(),
+  showQuickPosButton: z.boolean(),
+  enableGuidedTours: z.boolean(),
+  isDemoMode: z.boolean(),
+});
+
+export const updateModuleVisibilitySchema = z.object({
+  userId: z.string().min(1),
+  hiddenGroups: z.array(z.string()),
+  hiddenModules: z.array(z.string()),
+  hiddenSections: z.array(z.string()),
+});
+
+export const createUserSchema = z.object({
+  actorUserId: z.string().min(1),
+  name: z.string().trim().min(2, "El nombre completo es obligatorio."),
+  email: z.string().trim().email("Correo electrónico inválido."),
+  role: userRoleSchema,
+  phone: z.string().trim().optional().nullable(),
+  jobTitle: z.string().trim().optional().nullable(),
+  department: z.string().trim().optional().nullable(),
+  authProvider: authProviderSchema.default("LOCAL"),
+  externalAuthId: z.string().trim().optional().nullable(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const updateUserSchema = z.object({
+  actorUserId: z.string().min(1),
+  targetUserId: z.string().min(1),
+  name: z.string().trim().min(2, "El nombre completo es obligatorio."),
+  email: z.string().trim().email("Correo electrónico inválido."),
+  role: userRoleSchema,
+  phone: z.string().trim().optional().nullable(),
+  jobTitle: z.string().trim().optional().nullable(),
+  department: z.string().trim().optional().nullable(),
+  authProvider: authProviderSchema.default("LOCAL"),
+  externalAuthId: z.string().trim().optional().nullable(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const toggleUserActiveSchema = z.object({
+  actorUserId: z.string().min(1),
+  targetUserId: z.string().min(1),
+  isActive: z.boolean(),
 });

@@ -30,6 +30,11 @@ model Company {
   priorLegalReserveCents      Int             @default(12000000)  // L 120,000.00 (Art. 32 C.Com.)
   openingCashCents            Int             @default(45000000)  // L 450,000.00
   applySolidarityContribution Boolean         @default(true)
+  defaultCurrency             String          @default("HNL")
+  timezone                    String          @default("America/Tegucigalpa")
+  showQuickPosButton          Boolean         @default(true)
+  enableGuidedTours           Boolean         @default(true)
+  moduleConfigJson            String?
   isDemoMode                  Boolean         @default(true)
   createdAt                   DateTime        @default(now())
   updatedAt                   DateTime        @updatedAt
@@ -83,21 +88,30 @@ model CaiAuthorization {
 }
 
 model User {
-  id                 String              @id @default(cuid())
-  name               String
-  email              String              @unique
-  role               String              // CAJERO | SUPERVISOR | ADMINISTRADOR
-  isActive           Boolean             @default(true)
-  createdAt          DateTime            @default(now())
+  id                  String               @id @default(cuid())
+  name                String
+  email               String               @unique
+  role                String               // CAJERO | SUPERVISOR | ADMINISTRADOR
+  phone               String?
+  jobTitle            String?
+  department          String?
+  authProvider        String               @default("LOCAL") // LOCAL | GOOGLE | MICROSOFT | OIDC
+  externalAuthId      String?
+  notes               String?
+  isActive            Boolean              @default(true)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @default(now()) @updatedAt
   invoices           Invoice[]
   creditNotes        CreditNote[]
   debitNotes         DebitNote[]
   cashSessions       CashSession[]
   cashMovements      CashMovement[]
   receivablePayments ReceivablePayment[]
-  payablePayments    PayablePayment[]
-  purchases          Purchase[]
-  fixedAssets        FixedAsset[]
+  payablePayments     PayablePayment[]
+  purchases           Purchase[]
+  fixedAssets         FixedAsset[]
+  bankTransactions    BankTransaction[]
+  bankReconciliations BankReconciliation[]
 }
 
 model Customer {
@@ -557,6 +571,77 @@ model FixedAsset {
 
   @@index([category])
   @@index([status])
+}
+
+model BankAccount {
+  id                  String               @id @default(cuid())
+  accountCode         String               @unique // ej. 1102-01, 1102-02
+  bankName            String
+  accountName         String
+  accountNumber       String
+  accountType         String               @default("CHEQUES") // CHEQUES | AHORRO | PLANILLA
+  currency            String               @default("HNL")
+  openingBalanceCents Int                  @default(0)
+  openingDate         String               // YYYY-MM-DD
+  isDefault           Boolean              @default(false)
+  isActive            Boolean              @default(true)
+  notes               String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  transactions        BankTransaction[]
+  reconciliations     BankReconciliation[]
+
+  @@index([isActive])
+}
+
+model BankTransaction {
+  id                     String      @id @default(cuid())
+  bankAccountId          String
+  bankAccount            BankAccount @relation(fields: [bankAccountId], references: [id])
+  transactionDate        String      // YYYY-MM-DD
+  direction              String      // INGRESO | EGRESO
+  category               String
+  paymentInstrument      String
+  reference              String?
+  counterparty           String?
+  description            String
+  amountCents            Int
+  counterpartAccountCode String
+  isReconciled           Boolean     @default(false)
+  reconciledDate         String?
+  status                 String      @default("ACTIVA") // ACTIVA | ANULADA
+  voidReason             String?
+  transferGroupId        String?
+  payablePaymentId       String?     @unique
+  receivablePaymentId    String?     @unique
+  cashSessionId          String?
+  userId                 String
+  user                   User        @relation(fields: [userId], references: [id])
+  createdAt              DateTime    @default(now())
+
+  @@index([bankAccountId, transactionDate])
+  @@index([category])
+  @@index([isReconciled])
+}
+
+model BankReconciliation {
+  id                       String      @id @default(cuid())
+  bankAccountId            String
+  bankAccount              BankAccount @relation(fields: [bankAccountId], references: [id])
+  cutoffDate               String      // YYYY-MM-DD
+  bookBalanceCents         Int
+  statementBalanceCents    Int
+  depositsInTransitCents   Int
+  checksInTransitCents     Int
+  adjustedBankBalanceCents Int
+  differenceCents          Int
+  status                   String      // CONCILIADA | CON_DIFERENCIA
+  notes                    String?
+  userId                   String
+  user                     User        @relation(fields: [userId], references: [id])
+  createdAt                DateTime    @default(now())
+
+  @@index([bankAccountId, cutoffDate])
 }
 
 model AuditLogEntry {

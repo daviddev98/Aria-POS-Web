@@ -42,6 +42,11 @@ import {
 } from "@/domain/sar/dates";
 import { getDocumentTypeDefinition } from "@/domain/sar/document-types";
 import { formatLempiras, sumMoney } from "@/domain/sar/money";
+import {
+  isModuleVisible,
+  isSectionVisible,
+  parseModuleVisibilityConfig,
+} from "@/domain/settings/module-visibility";
 import { prisma } from "@/infrastructure/db/prisma";
 
 export const dynamic = "force-dynamic";
@@ -185,6 +190,13 @@ export default async function DashboardPage() {
   const isvDueFormatted = formatHondurasDate(getIsvDueDate(todayCal.year, todayCal.month));
   const dmcDueFormatted = formatHondurasDate(getDmcDueDate(todayCal.year, todayCal.month));
 
+  const moduleVisibility = parseModuleVisibilityConfig(company?.moduleConfigJson);
+  const showKpis = isSectionVisible(moduleVisibility, "dashboard.kpis");
+  const showCai = isSectionVisible(moduleVisibility, "dashboard.cai");
+  const showAlerts = isSectionVisible(moduleVisibility, "dashboard.alerts");
+  const showRecent = isSectionVisible(moduleVisibility, "dashboard.recent");
+  const anyDashboardPanelVisible = showKpis || showCai || showAlerts || showRecent;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -195,19 +207,37 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link href="/reportes">Reportes e ISV</Link>
-          </Button>
-          <Button asChild size="sm" className="gap-1.5">
-            <Link href="/pos">
-              <ShoppingCart className="h-4 w-4" />
-              Nueva venta POS
-            </Link>
-          </Button>
+          {isModuleVisible(moduleVisibility, "reportes") && (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/reportes">Reportes e ISV</Link>
+            </Button>
+          )}
+          {isModuleVisible(moduleVisibility, "pos") && (
+            <Button asChild size="sm" className="gap-1.5">
+              <Link href="/pos">
+                <ShoppingCart className="h-4 w-4" />
+                Nueva venta POS
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
+      {!anyDashboardPanelVisible && (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+            <p className="text-sm font-medium">
+              Todos los paneles parciales del Panel principal están ocultos.
+            </p>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/configuracion?tab=modulos">Personalizar mapa de módulos</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {/* KPIs principales */}
+      {showKpis && (
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-tour="dashboard-kpis">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -283,8 +313,10 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+      )}
 
       {/* Semáforo de CAI */}
+      {showCai && (
       <Card data-tour="dashboard-cai">
         <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="flex items-center gap-2 text-base">
@@ -348,8 +380,10 @@ export default async function DashboardPage() {
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Alertas fiscales y operativas */}
+      {showAlerts && (
       <div className="grid gap-4 lg:grid-cols-2" data-tour="dashboard-alerts">
         <Card>
           <CardHeader>
@@ -508,8 +542,10 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+      )}
 
       {/* Últimas facturas */}
+      {showRecent && (
       <Card data-tour="dashboard-recent">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">Últimas facturas</CardTitle>
@@ -570,6 +606,7 @@ export default async function DashboardPage() {
           </div>
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }

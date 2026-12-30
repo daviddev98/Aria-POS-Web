@@ -382,11 +382,26 @@ export function FinancialStatementsView({ data }: { data: FinancialStatementsDat
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Activo Corriente
                 </p>
-                <StatementLine
-                  indent
-                  label="Efectivo y equivalentes de efectivo"
-                  amountCents={bs.cashAndBanksCents}
-                />
+                {bs.bankBalancesCents !== 0 ? (
+                  <>
+                    <StatementLine
+                      indent
+                      label="Efectivo en caja (1101)"
+                      amountCents={bs.cashOnHandCents}
+                    />
+                    <StatementLine
+                      indent
+                      label="Bancos — cuentas bancarias (1102)"
+                      amountCents={bs.bankBalancesCents}
+                    />
+                  </>
+                ) : (
+                  <StatementLine
+                    indent
+                    label="Efectivo y equivalentes de efectivo"
+                    amountCents={bs.cashAndBanksCents}
+                  />
+                )}
                 <StatementLine
                   indent
                   label="Cuentas por cobrar comerciales"
@@ -601,6 +616,32 @@ export function FinancialStatementsView({ data }: { data: FinancialStatementsDat
                 amountCents={is.operatingIncomeCents}
               />
 
+              {(is.financialIncomeCents > 0 || is.financialExpensesCents > 0) && (
+                <>
+                  <Separator className="my-2" />
+                  {is.financialIncomeCents > 0 && (
+                    <StatementLine
+                      indent
+                      label="(+) Ingresos financieros (intereses bancarios)"
+                      amountCents={is.financialIncomeCents}
+                    />
+                  )}
+                  {is.financialExpensesCents > 0 && (
+                    <StatementLine
+                      indent
+                      label="(-) Gastos financieros y comisiones bancarias"
+                      amountCents={-is.financialExpensesCents}
+                    />
+                  )}
+                  <StatementLine
+                    bold
+                    highlight="muted"
+                    label="Utilidad antes de Impuesto Sobre la Renta"
+                    amountCents={is.incomeBeforeTaxCents}
+                  />
+                </>
+              )}
+
               <Separator className="my-2" />
               <StatementLine
                 indent
@@ -733,7 +774,7 @@ export function FinancialStatementsView({ data }: { data: FinancialStatementsDat
               <Input value={reserveStr} onChange={(e) => setReserveStr(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <Label>Saldo inicial de efectivo y bancos (L)</Label>
+              <Label>Saldo inicial de efectivo en caja (L)</Label>
               <Input value={openingCashStr} onChange={(e) => setOpeningCashStr(e.target.value)} />
             </div>
             <div className="flex items-center gap-2 pt-1">

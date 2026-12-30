@@ -19,6 +19,7 @@ import {
 } from "@/domain/sales/payables";
 import { applyReceivablePayment } from "@/domain/sales/receivables";
 import { parseCai } from "@/domain/sar/cai";
+import { formatIsoCalendarDate } from "@/domain/sar/dates";
 import { parseDocumentNumber } from "@/domain/sar/document-number";
 import { assertDocumentTypeAllowedForEmission } from "@/domain/sar/document-types";
 import { DomainError } from "@/domain/sar/errors";
@@ -348,6 +349,35 @@ export async function recordReceivablePaymentUseCase(
       where: { id: rec.id },
       data: { paidAmountCents: rec.paidAmountCents + input.amountCents },
     });
+
+    if (input.bankAccountId && input.method !== "EFECTIVO") {
+      const bankAcc = await tx.bankAccount.findUnique({ where: { id: input.bankAccountId } });
+      if (!bankAcc || !bankAcc.isActive) {
+        throw new DomainError(
+          "BANK_ACCOUNT_INACTIVE",
+          "La cuenta bancaria seleccionada no está disponible.",
+        );
+      }
+      await tx.bankTransaction.create({
+        data: {
+          bankAccountId: bankAcc.id,
+          transactionDate: formatIsoCalendarDate(now),
+          direction: "INGRESO",
+          category: "COBRO_CLIENTE",
+          paymentInstrument: input.method === "TARJETA" ? "TARJETA_POS" : "TRANSFERENCIA",
+          reference: input.reference ?? rec.invoice.documentNumber,
+          counterparty: rec.customer.name,
+          description: `Cobro factura ${rec.invoice.documentNumber} (${rec.customer.name})`,
+          amountCents: input.amountCents,
+          counterpartAccountCode: "1103",
+          isReconciled: false,
+          status: "ACTIVA",
+          receivablePaymentId: payment.id,
+          userId: input.userId,
+          createdAt: now,
+        },
+      });
+    }
 
     await appendAuditEntry(tx, {
       eventType: "RECEIVABLE_PAYMENT_RECORDED",
@@ -744,6 +774,40 @@ export async function recordPayablePaymentUseCase(
       where: { id: payable.id },
       data: { paidAmountCents: payable.paidAmountCents + input.amountCents },
     });
+
+    if (input.bankAccountId && input.method !== "EFECTIVO") {
+      const bankAcc = await tx.bankAccount.findUnique({ where: { id: input.bankAccountId } });
+      if (!bankAcc || !bankAcc.isActive) {
+        throw new DomainError(
+          "BANK_ACCOUNT_INACTIVE",
+          "La cuenta bancaria seleccionada no está disponible.",
+        );
+      }
+      await tx.bankTransaction.create({
+        data: {
+          bankAccountId: bankAcc.id,
+          transactionDate: formatIsoCalendarDate(now),
+          direction: "EGRESO",
+          category: "PAGO_PROVEEDOR",
+          paymentInstrument:
+            input.method === "CHEQUE"
+              ? "CHEQUE"
+              : input.method === "TARJETA"
+                ? "TARJETA_POS"
+                : "TRANSFERENCIA",
+          reference: input.reference ?? payable.documentReference,
+          counterparty: payable.supplier.name,
+          description: `Pago CxP ${payable.documentReference} (${payable.supplier.name})`,
+          amountCents: input.amountCents,
+          counterpartAccountCode: "2101",
+          isReconciled: false,
+          status: "ACTIVA",
+          payablePaymentId: payment.id,
+          userId: input.userId,
+          createdAt: now,
+        },
+      });
+    }
 
     await appendAuditEntry(tx, {
       eventType: "PAYABLE_PAYMENT_RECORDED",

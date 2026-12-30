@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function PayablesPage() {
   const todayIso = formatIsoCalendarDate(new Date());
 
-  const [payables, suppliers, openCashSession] = await Promise.all([
+  const [payables, suppliers, openCashSession, bankAccounts] = await Promise.all([
     prisma.payable.findMany({
       include: {
         supplier: true,
@@ -26,6 +26,17 @@ export default async function PayablesPage() {
     }),
     prisma.cashSession.findFirst({
       where: { status: "ABIERTA" },
+    }),
+    prisma.bankAccount.findMany({
+      where: { isActive: true },
+      orderBy: [{ isDefault: "desc" }, { accountCode: "asc" }],
+      select: {
+        id: true,
+        accountCode: true,
+        bankName: true,
+        accountName: true,
+        isDefault: true,
+      },
     }),
   ]);
 
@@ -96,6 +107,7 @@ export default async function PayablesPage() {
         phone: s.phone,
       }))}
       openCashSessionId={openCashSession?.id ?? null}
+      bankAccounts={bankAccounts}
     />
   );
 }

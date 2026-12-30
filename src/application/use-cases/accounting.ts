@@ -6,6 +6,12 @@ import {
   updateAccountingConfigSchema,
 } from "@/application/dto/schemas";
 import {
+  BankPaymentInstrument,
+  BankTransactionCategory,
+  computeBankLedger,
+  getBankCategoryPolicy,
+} from "@/domain/accounting/banking";
+import {
   buildBalanceSheet,
   buildIncomeStatement,
   buildTrialBalance,
@@ -252,6 +258,7 @@ export async function getFinancialStatementsUseCase(input: {
     receivablePayments,
     cashMovements,
     fixedAssets,
+    bankAccounts,
   ] = await Promise.all([
     prisma.company.findFirstOrThrow(),
     prisma.invoice.findMany({
@@ -299,6 +306,13 @@ export async function getFinancialStatementsUseCase(input: {
     prisma.receivablePayment.findMany(),
     prisma.cashMovement.findMany(),
     prisma.fixedAsset.findMany({ orderBy: { assetCode: "asc" } }),
+    prisma.bankAccount.findMany({
+      where: { isActive: true },
+      include: {
+        transactions: { orderBy: [{ transactionDate: "asc" }, { createdAt: "asc" }] },
+      },
+      orderBy: { accountCode: "asc" },
+    }),
   ]);
 
   // 1. Activos fijos y gasto de depreciación del período
@@ -336,13 +350,76 @@ export async function getFinancialStatementsUseCase(input: {
     );
   }
 
-  // 2. Estado de Resultados del período seleccionado
+  // 2. Cuentas bancarias (1102) e ingresos/gastos bancarios del período
+  let bankBalancesCents = 0;
+  let bankFinancialIncomeCents = 0;
+  let bankFinancialExpensesCents = 0;
+  let bankOperatingExpensesCents = 0;
+  let bankDepositsFromCashUpToCutoffCents = 0;
+  let bankWithdrawalsToCashUpToCutoffCents = 0;
+
+  for (const acc of bankAccounts) {
+    const ledger = computeBankLedger(
+      acc.openingBalanceCents,
+      acc.transactions.map((t) => ({
+        id: t.id,
+        transactionDate: t.transactionDate,
+        direction: t.direction === "INGRESO" ? "INGRESO" : "EGRESO",
+        category: t.category as BankTransactionCategory,
+        paymentInstrument: t.paymentInstrument as BankPaymentInstrument,
+        reference: t.reference,
+        counterparty: t.counterparty,
+        description: t.description,
+        amountCents: t.amountCents,
+        counterpartAccountCode: t.counterpartAccountCode,
+        isReconciled: t.isReconciled,
+        reconciledDate: t.reconciledDate,
+        status: t.status === "ANULADA" ? "ANULADA" : "ACTIVA",
+        createdAtIso: t.createdAt.toISOString(),
+      })),
+      { asOfDateIso, bankAccountCode: acc.accountCode },
+    );
+
+    bankBalancesCents = addMoney(bankBalancesCents, ledger.bookBalanceCents);
+
+    for (const row of ledger.rows) {
+      if (row.status !== "ACTIVA") continue;
+      if (row.category === "DEPOSITO_CAJA") {
+        bankDepositsFromCashUpToCutoffCents = addMoney(
+          bankDepositsFromCashUpToCutoffCents,
+          row.amountCents,
+        );
+      } else if (row.category === "RETIRO_A_CAJA") {
+        bankWithdrawalsToCashUpToCutoffCents = addMoney(
+          bankWithdrawalsToCashUpToCutoffCents,
+          row.amountCents,
+        );
+      }
+
+      if (row.transactionDate >= periodStartIso && row.transactionDate <= asOfDateIso) {
+        const policy = getBankCategoryPolicy(row.category);
+        if (policy.incomeStatementImpact === "FINANCIAL_INCOME") {
+          bankFinancialIncomeCents = addMoney(bankFinancialIncomeCents, row.amountCents);
+        } else if (policy.incomeStatementImpact === "FINANCIAL_EXPENSE") {
+          bankFinancialExpensesCents = addMoney(bankFinancialExpensesCents, row.amountCents);
+        } else if (policy.incomeStatementImpact === "OPERATING_EXPENSE") {
+          bankOperatingExpensesCents = addMoney(bankOperatingExpensesCents, row.amountCents);
+        }
+      }
+    }
+  }
+
+  // 3. Estado de Resultados del período seleccionado
   const grossSalesNetOfIsvCents = sumMoney(periodInvoices.map((i) => i.subtotalCents));
   const salesReturnsCreditNotesCents = sumMoney(periodCreditNotes.map((cn) => cn.subtotalCents));
   const salesAdjustmentsDebitNotesCents = sumMoney(periodDebitNotes.map((dn) => dn.subtotalCents));
   const costOfSalesCents = sumMoney(periodPurchases.map((p) => p.costAmountCents));
-  const operatingExpensesCents = sumMoney(
+  const purchaseOperatingExpensesCents = sumMoney(
     periodPurchases.map((p) => addMoney(p.expenseAmountCents, p.nonDeductibleAmountCents)),
+  );
+  const operatingExpensesCents = addMoney(
+    purchaseOperatingExpensesCents,
+    bankOperatingExpensesCents,
   );
   const nonDeductibleExpensesCents = sumMoney(periodPurchases.map((p) => p.nonDeductibleAmountCents));
 
@@ -353,14 +430,18 @@ export async function getFinancialStatementsUseCase(input: {
     costOfSalesCents,
     operatingExpensesCents,
     depreciationExpenseCents: periodDepreciationExpenseCents,
+    financialIncomeCents: bankFinancialIncomeCents,
+    financialExpensesCents: bankFinancialExpensesCents,
     nonDeductibleExpensesCents,
     socialCapitalCents: company.socialCapitalCents,
     priorLegalReserveCents: company.priorLegalReserveCents,
     applySolidarityContribution: company.applySolidarityContribution,
   });
 
-  // 3. Efectivo y equivalentes de efectivo
-  let collectedFromSalesCents = 0;
+  // 4. Efectivo en caja (1101) y Bancos (1102)
+  const hasBankAccounts = bankAccounts.length > 0;
+  let collectedCashFromSalesCents = 0;
+  let collectedElectronicFromSalesCents = 0;
   for (const inv of allInvoicesUpToCutoff) {
     let cashPaid = 0;
     let electronicPaid = 0;
@@ -371,28 +452,58 @@ export async function getFinancialStatementsUseCase(input: {
       }
     }
     const netCash = Math.max(0, subtractMoney(cashPaid, inv.changeCents));
-    collectedFromSalesCents = addMoney(collectedFromSalesCents, addMoney(netCash, electronicPaid));
+    collectedCashFromSalesCents = addMoney(collectedCashFromSalesCents, netCash);
+    collectedElectronicFromSalesCents = addMoney(
+      collectedElectronicFromSalesCents,
+      electronicPaid,
+    );
   }
 
-  const collectedReceivablesCents = sumMoney(receivablePayments.map((rp) => rp.amountCents));
-  const paidToSuppliersCents = sumMoney(payablePayments.map((pp) => pp.amountCents));
-  const cashInMovementsCents = sumMoney(
-    cashMovements.filter((m) => m.type === "INGRESO").map((m) => m.amountCents),
+  const collectedReceivablesCashCents = sumMoney(
+    receivablePayments
+      .filter((rp) => !hasBankAccounts || rp.method === "EFECTIVO")
+      .map((rp) => rp.amountCents),
   );
-  // Excluir retiros generados por pagos a proveedores ya contados en paidToSuppliersCents
+  const paidToSuppliersCashCents = sumMoney(
+    payablePayments
+      .filter((pp) => !hasBankAccounts || pp.method === "EFECTIVO")
+      .map((pp) => pp.amountCents),
+  );
+  const cashInMovementsCents = sumMoney(
+    cashMovements
+      .filter((m) => m.type === "INGRESO" && !m.reason.startsWith("Retiro desde banco "))
+      .map((m) => m.amountCents),
+  );
+  // Excluir retiros ya reflejados en pagos a proveedores o depósitos a banco
   const otherCashOutCents = sumMoney(
     cashMovements
-      .filter((m) => m.type === "RETIRO" && !m.reason.startsWith("Pago a proveedor "))
+      .filter(
+        (m) =>
+          m.type === "RETIRO" &&
+          !m.reason.startsWith("Pago a proveedor ") &&
+          !m.reason.startsWith("Depósito a banco "),
+      )
       .map((m) => m.amountCents),
   );
 
-  const cashAndBanksCents = subtractMoney(
+  const salesIntoCashCents = hasBankAccounts
+    ? collectedCashFromSalesCents
+    : addMoney(collectedCashFromSalesCents, collectedElectronicFromSalesCents);
+
+  const cashOnHandCents = subtractMoney(
     addMoney(
-      addMoney(company.openingCashCents, collectedFromSalesCents),
-      addMoney(collectedReceivablesCents, cashInMovementsCents),
+      addMoney(company.openingCashCents, salesIntoCashCents),
+      addMoney(
+        addMoney(collectedReceivablesCashCents, cashInMovementsCents),
+        bankWithdrawalsToCashUpToCutoffCents,
+      ),
     ),
-    addMoney(paidToSuppliersCents, otherCashOutCents),
+    addMoney(
+      addMoney(paidToSuppliersCashCents, otherCashOutCents),
+      bankDepositsFromCashUpToCutoffCents,
+    ),
   );
+  const cashAndBanksCents = addMoney(cashOnHandCents, bankBalancesCents);
 
   // 4. Cuentas por cobrar comerciales (saldo vivo)
   const accountsReceivableCents = sumMoney(
@@ -460,6 +571,8 @@ export async function getFinancialStatementsUseCase(input: {
   // 8. Balance General y Balanza de Comprobación
   const balanceSheet = buildBalanceSheet({
     cashAndBanksCents,
+    cashOnHandCents,
+    bankBalancesCents,
     accountsReceivableCents,
     inventoryValueCents,
     isvDebitCents,

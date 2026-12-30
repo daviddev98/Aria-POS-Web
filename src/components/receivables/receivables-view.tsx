@@ -55,12 +55,24 @@ interface ReceivableRow {
   paymentCount: number;
 }
 
+interface BankAccountOption {
+  id: string;
+  accountCode: string;
+  bankName: string;
+  accountName: string;
+  isDefault: boolean;
+}
+
+const NO_BANK_VALUE = "__NONE__";
+
 export function ReceivablesView({
   rows,
   openCashSessionId,
+  bankAccounts = [],
 }: {
   rows: ReceivableRow[];
   openCashSessionId: string | null;
+  bankAccounts?: BankAccountOption[];
 }) {
   const router = useRouter();
   const { activeUser } = useDemoUser();
@@ -68,6 +80,9 @@ export function ReceivablesView({
   const [selected, setSelected] = useState<ReceivableRow | null>(null);
   const [amountStr, setAmountStr] = useState("");
   const [method, setMethod] = useState<"EFECTIVO" | "TARJETA" | "TRANSFERENCIA">("TRANSFERENCIA");
+  const [bankAccountId, setBankAccountId] = useState<string>(
+    bankAccounts.find((b) => b.isDefault)?.id ?? bankAccounts[0]?.id ?? NO_BANK_VALUE,
+  );
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -79,6 +94,9 @@ export function ReceivablesView({
   const openPaymentModal = (row: ReceivableRow) => {
     setSelected(row);
     setAmountStr((row.balanceCents / 100).toFixed(2));
+    setBankAccountId(
+      bankAccounts.find((b) => b.isDefault)?.id ?? bankAccounts[0]?.id ?? NO_BANK_VALUE,
+    );
     setReference("");
   };
 
@@ -97,6 +115,8 @@ export function ReceivablesView({
       receivableId: selected.id,
       userId: activeUser.id,
       cashSessionId: openCashSessionId,
+      bankAccountId:
+        method !== "EFECTIVO" && bankAccountId !== NO_BANK_VALUE ? bankAccountId : null,
       amountCents: amt,
       method,
       reference: reference.trim() || null,
@@ -284,6 +304,24 @@ export function ReceivablesView({
                 </SelectContent>
               </Select>
             </div>
+            {method !== "EFECTIVO" && bankAccounts.length > 0 && (
+              <div className="space-y-1">
+                <Label>Cuenta bancaria a acreditar (1102)</Label>
+                <Select value={bankAccountId} onValueChange={setBankAccountId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccionar cuenta bancaria" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bankAccounts.map((acc) => (
+                      <SelectItem key={acc.id} value={acc.id}>
+                        {acc.accountCode} · {acc.bankName} ({acc.accountName})
+                      </SelectItem>
+                    ))}
+                    <SelectItem value={NO_BANK_VALUE}>No registrar movimiento en Bancos</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-1">
               <Label>Referencia bancaria / recibo</Label>
               <Input

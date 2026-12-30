@@ -13,6 +13,13 @@ import {
   FIXED_ASSET_CATEGORIES,
   FixedAssetCategoryCode,
 } from "../src/domain/accounting/fixed-assets";
+import {
+  BankPaymentInstrument,
+  BankTransactionCategory,
+  BankTransactionDirection,
+  calculateBankReconciliation,
+  getBankCategoryPolicy,
+} from "../src/domain/accounting/banking";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -30,6 +37,9 @@ async function main() {
 
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
+  await prisma.bankReconciliation.deleteMany();
+  await prisma.bankTransaction.deleteMany();
+  await prisma.bankAccount.deleteMany();
   await prisma.fixedAsset.deleteMany();
   await prisma.payablePayment.deleteMany();
   await prisma.payableInstallment.deleteMany();
@@ -58,13 +68,17 @@ async function main() {
   const now = new Date();
   const prevMonthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15, 16, 0, 0));
 
-  // 1. Usuarios demo (selector sin autenticación real)
+  // 1. Usuarios iniciales (preparados para enlace futuro con autenticación real)
   const [cajero, supervisor, admin] = await Promise.all([
     prisma.user.create({
       data: {
         name: "Sofía Mendoza",
         email: "sofia.mendoza@laceiba.hn",
         role: "CAJERO",
+        phone: "9845-2109",
+        jobTitle: "Cajera Principal POS",
+        department: "Ventas y Caja",
+        authProvider: "LOCAL",
       },
     }),
     prisma.user.create({
@@ -72,6 +86,10 @@ async function main() {
         name: "Carlos Hernández",
         email: "carlos.hernandez@laceiba.hn",
         role: "SUPERVISOR",
+        phone: "9712-8834",
+        jobTitle: "Supervisor Comercial y Operaciones",
+        department: "Operaciones",
+        authProvider: "LOCAL",
       },
     }),
     prisma.user.create({
@@ -79,6 +97,10 @@ async function main() {
         name: "Elena Valladares",
         email: "elena.valladares@laceiba.hn",
         role: "ADMINISTRADOR",
+        phone: "9921-4510",
+        jobTitle: "Gerente Administrativa y Contable",
+        department: "Administración y Finanzas",
+        authProvider: "LOCAL",
       },
     }),
   ]);
@@ -100,6 +122,7 @@ async function main() {
       caiCritPercent: 5,
       caiWarnDays: 30,
       caiCritDays: 7,
+      openingCashCents: 12_000_000, // L 120,000.00 en efectivo (bancos se llevan en 1102)
       isDemoMode: true,
     },
   });
@@ -1433,6 +1456,367 @@ async function main() {
       actorName: admin.name,
     });
   }
+
+  // 15. Gestión de Bancos (Cuentas bancarias 1102, movimientos, traspasos y conciliación)
+  const openingBankDate = isoDateOffset(now, -45);
+  const [bankBac, bankFicohsa, bankBanpais] = await Promise.all([
+    prisma.bankAccount.create({
+      data: {
+        accountCode: "1102-01",
+        bankName: "BAC Credomatic",
+        accountName: "Cuenta de Cheques Operativa",
+        accountNumber: "7412-0088-91",
+        accountType: "CHEQUES",
+        currency: "HNL",
+        openingBalanceCents: 24_000_000, // L 240,000.00
+        openingDate: openingBankDate,
+        isDefault: true,
+        isActive: true,
+        notes: "Cuenta principal para cobros POS, transferencias ACH y pago a proveedores.",
+      },
+    }),
+    prisma.bankAccount.create({
+      data: {
+        accountCode: "1102-02",
+        bankName: "Banco Ficohsa",
+        accountName: "Cuenta de Ahorro Reserva Fiscal",
+        accountNumber: "2000-1145-77",
+        accountType: "AHORRO",
+        currency: "HNL",
+        openingBalanceCents: 13_500_000, // L 135,000.00
+        openingDate: openingBankDate,
+        isDefault: false,
+        isActive: true,
+        notes: "Reserva de liquidez para declaración ISV, ISR y pagos a cuenta SAR.",
+      },
+    }),
+    prisma.bankAccount.create({
+      data: {
+        accountCode: "1102-03",
+        bankName: "Banpaís",
+        accountName: "Cuenta Planilla y Servicios",
+        accountNumber: "01-552-004120-8",
+        accountType: "PLANILLA",
+        currency: "HNL",
+        openingBalanceCents: 6_800_000, // L 68,000.00
+        openingDate: openingBankDate,
+        isDefault: false,
+        isActive: true,
+        notes: "Dispersión de planilla, aportes IHSS/RAP y servicios generales.",
+      },
+    }),
+  ]);
+
+  for (const acc of [bankBac, bankFicohsa, bankBanpais]) {
+    await appendAuditEntry(prisma, {
+      eventType: "BANK_ACCOUNT_CREATED",
+      entityType: "BankAccount",
+      entityId: acc.id,
+      payload: {
+        accountCode: acc.accountCode,
+        bankName: acc.bankName,
+        accountNumber: acc.accountNumber,
+        openingBalanceCents: acc.openingBalanceCents,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
+
+  const bankTxSeeds: Array<{
+    bankAccountId: string;
+    daysAgo: number;
+    direction: BankTransactionDirection;
+    category: BankTransactionCategory;
+    paymentInstrument: BankPaymentInstrument;
+    reference: string;
+    counterparty: string;
+    description: string;
+    amountCents: number;
+    isReconciled: boolean;
+    transferGroupId?: string;
+  }> = [
+    // BAC Credomatic (1102-01)
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 28,
+      direction: "INGRESO",
+      category: "DEPOSITO_CAJA",
+      paymentInstrument: "DEPOSITO",
+      reference: "DEP-BAC-4410",
+      counterparty: "Caja Principal 001",
+      description: "Depósito de cierre semanal de efectivo en caja",
+      amountCents: 6_500_000, // L 65,000.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 22,
+      direction: "INGRESO",
+      category: "LIQUIDACION_POS",
+      paymentInstrument: "TARJETA_POS",
+      reference: "LOTE-POS-1108",
+      counterparty: "Red BAC POS",
+      description: "Liquidación de lotes de ventas con tarjeta débito/crédito",
+      amountCents: 4_850_000, // L 48,500.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 18,
+      direction: "EGRESO",
+      category: "PAGO_PROVEEDOR",
+      paymentInstrument: "CHEQUE",
+      reference: "CHQ-001401",
+      counterparty: "Distribuidora Mayorista del Norte, S.A.",
+      description: "Cancelación parcial mercadería ferretera",
+      amountCents: 3_800_000, // L 38,000.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 15,
+      direction: "EGRESO",
+      category: "PAGO_IMPUESTOS_SAR",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "SAR-ISV-202611",
+      counterparty: "Servicio de Administración de Rentas (SAR)",
+      description: "Pago declaración mensual ISV (Formulario SAR-222)",
+      amountCents: 1_920_000, // L 19,200.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 12,
+      direction: "EGRESO",
+      category: "TRANSFERENCIA_SALIDA",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "TRF-INT-2026-01",
+      counterparty: "Banco Ficohsa (1102-02)",
+      description: "Traspaso interno para provisión fiscal trimestral",
+      amountCents: 3_000_000, // L 30,000.00
+      isReconciled: true,
+      transferGroupId: "SEED-TRF-001",
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 8,
+      direction: "EGRESO",
+      category: "COMISION_BANCARIA",
+      paymentInstrument: "NOTA_DEBITO_BANCARIA",
+      reference: "ND-BAC-9902",
+      counterparty: "BAC Credomatic",
+      description: "Comisión mensual banca en línea y manejo de chequera",
+      amountCents: 65_000, // L 650.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 2,
+      direction: "INGRESO",
+      category: "COBRO_CLIENTE",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "ACH-88219",
+      counterparty: "Ferretería El Progreso, S.A.",
+      description: "Abono por transferencia ACH (en tránsito bancario)",
+      amountCents: 1_750_000, // L 17,500.00
+      isReconciled: false,
+    },
+    {
+      bankAccountId: bankBac.id,
+      daysAgo: 1,
+      direction: "EGRESO",
+      category: "PAGO_PROVEEDOR",
+      paymentInstrument: "CHEQUE",
+      reference: "CHQ-001402",
+      counterparty: "Alimentos y Bebidas Atlántida",
+      description: "Cheque emitido en circulación pendiente de cobro",
+      amountCents: 1_450_000, // L 14,500.00
+      isReconciled: false,
+    },
+
+    // Banco Ficohsa (1102-02)
+    {
+      bankAccountId: bankFicohsa.id,
+      daysAgo: 12,
+      direction: "INGRESO",
+      category: "TRANSFERENCIA_ENTRADA",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "TRF-INT-2026-01",
+      counterparty: "BAC Credomatic (1102-01)",
+      description: "Traspaso interno recibido para provisión fiscal trimestral",
+      amountCents: 3_000_000, // L 30,000.00
+      isReconciled: true,
+      transferGroupId: "SEED-TRF-001",
+    },
+    {
+      bankAccountId: bankFicohsa.id,
+      daysAgo: 5,
+      direction: "INGRESO",
+      category: "INTERES_BANCARIO",
+      paymentInstrument: "NOTA_CREDITO_BANCARIA",
+      reference: "NC-FIC-1226",
+      counterparty: "Banco Ficohsa",
+      description: "Intereses ganados cuenta de ahorro empresarial",
+      amountCents: 145_000, // L 1,450.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankFicohsa.id,
+      daysAgo: 1,
+      direction: "INGRESO",
+      category: "COBRO_CLIENTE",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "FIC-44918",
+      counterparty: "Restaurante El Mirador",
+      description: "Transferencia pendiente de confirmar en estado de cuenta",
+      amountCents: 890_000, // L 8,900.00
+      isReconciled: false,
+    },
+
+    // Banpaís (1102-03)
+    {
+      bankAccountId: bankBanpais.id,
+      daysAgo: 14,
+      direction: "EGRESO",
+      category: "PAGO_PLANILLA",
+      paymentInstrument: "TRANSFERENCIA",
+      reference: "PLN-BP-202612-1",
+      counterparty: "Personal Casa Matriz / IHSS",
+      description: "Pago de planilla quincenal y deducciones patronales",
+      amountCents: 2_650_000, // L 26,500.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBanpais.id,
+      daysAgo: 10,
+      direction: "EGRESO",
+      category: "RETIRO_A_CAJA",
+      paymentInstrument: "CHEQUE",
+      reference: "CHQ-BP-309",
+      counterparty: "Caja Chica Casa Matriz",
+      description: "Reposición de fondo de caja chica y cambio",
+      amountCents: 500_000, // L 5,000.00
+      isReconciled: true,
+    },
+    {
+      bankAccountId: bankBanpais.id,
+      daysAgo: 6,
+      direction: "EGRESO",
+      category: "COMISION_BANCARIA",
+      paymentInstrument: "NOTA_DEBITO_BANCARIA",
+      reference: "ND-BP-512",
+      counterparty: "Banpaís",
+      description: "Comisión por dispersión electrónica de planilla",
+      amountCents: 35_000, // L 350.00
+      isReconciled: true,
+    },
+  ];
+
+  const bacCreatedTxs = [];
+  for (const tx of bankTxSeeds) {
+    const policy = getBankCategoryPolicy(tx.category);
+    const txDate = isoDateOffset(now, -tx.daysAgo);
+    const createdTx = await prisma.bankTransaction.create({
+      data: {
+        bankAccountId: tx.bankAccountId,
+        transactionDate: txDate,
+        direction: tx.direction,
+        category: tx.category,
+        paymentInstrument: tx.paymentInstrument,
+        reference: tx.reference,
+        counterparty: tx.counterparty,
+        description: tx.description,
+        amountCents: tx.amountCents,
+        counterpartAccountCode: policy.counterpartAccountCode,
+        isReconciled: tx.isReconciled,
+        reconciledDate: tx.isReconciled ? txDate : null,
+        status: "ACTIVA",
+        transferGroupId: tx.transferGroupId ?? null,
+        userId: admin.id,
+        createdAt: addDays(now, -tx.daysAgo),
+      },
+    });
+    if (tx.bankAccountId === bankBac.id) {
+      bacCreatedTxs.push(createdTx);
+    }
+
+    await appendAuditEntry(prisma, {
+      eventType: "BANK_TRANSACTION_RECORDED",
+      entityType: "BankTransaction",
+      entityId: createdTx.id,
+      payload: {
+        bankAccountId: createdTx.bankAccountId,
+        direction: createdTx.direction,
+        category: createdTx.category,
+        amountCents: createdTx.amountCents,
+        reference: createdTx.reference,
+      },
+      createdAt: addDays(now, -tx.daysAgo),
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
+
+  // Conciliación histórica cuadrada de BAC Credomatic al corte de hace 7 días
+  const reconCutoff = isoDateOffset(now, -7);
+  const bacReconDomain = calculateBankReconciliation({
+    openingBalanceCents: bankBac.openingBalanceCents,
+    transactions: bacCreatedTxs.map((t) => ({
+      id: t.id,
+      transactionDate: t.transactionDate,
+      direction: t.direction as BankTransactionDirection,
+      category: t.category as BankTransactionCategory,
+      paymentInstrument: t.paymentInstrument as BankPaymentInstrument,
+      reference: t.reference,
+      counterparty: t.counterparty,
+      description: t.description,
+      amountCents: t.amountCents,
+      counterpartAccountCode: t.counterpartAccountCode,
+      isReconciled: t.isReconciled,
+      reconciledDate: t.reconciledDate,
+      status: "ACTIVA",
+      createdAtIso: t.createdAt.toISOString(),
+    })),
+    // Saldo de estado de cuenta exacto al corte de hace 7 días (= saldo conciliado en libros)
+    statementBalanceCents:
+      bankBac.openingBalanceCents + 6_500_000 + 4_850_000 - 3_800_000 - 1_920_000 - 3_000_000 - 65_000,
+    cutoffDateIso: reconCutoff,
+    bankAccountCode: bankBac.accountCode,
+  });
+
+  const savedRecon = await prisma.bankReconciliation.create({
+    data: {
+      bankAccountId: bankBac.id,
+      cutoffDate: reconCutoff,
+      bookBalanceCents: bacReconDomain.bookBalanceCents,
+      statementBalanceCents: bacReconDomain.statementBalanceCents,
+      depositsInTransitCents: bacReconDomain.depositsInTransitCents,
+      checksInTransitCents: bacReconDomain.checksInTransitCents,
+      adjustedBankBalanceCents: bacReconDomain.adjustedBankBalanceCents,
+      differenceCents: bacReconDomain.differenceCents,
+      status: bacReconDomain.status,
+      notes: "Conciliación semanal verificada contra estado de cuenta BAC Credomatic.",
+      userId: admin.id,
+      createdAt: addDays(now, -7),
+    },
+  });
+
+  await appendAuditEntry(prisma, {
+    eventType: "BANK_RECONCILIATION_SAVED",
+    entityType: "BankReconciliation",
+    entityId: savedRecon.id,
+    payload: {
+      bankAccountId: savedRecon.bankAccountId,
+      cutoffDate: savedRecon.cutoffDate,
+      status: savedRecon.status,
+      differenceCents: savedRecon.differenceCents,
+    },
+    createdAt: addDays(now, -7),
+    actorUserId: admin.id,
+    actorName: admin.name,
+  });
 
   console.log("✔ Seed completado con éxito para Aria (Distribuidora La Ceiba, S. de R.L.).");
 }

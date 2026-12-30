@@ -4,10 +4,12 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Banknote,
   BarChart3,
   BookOpenCheck,
   Building2,
   CreditCard,
+  EyeOff,
   FileCode2,
   FileText,
   HelpCircle,
@@ -18,6 +20,7 @@ import {
   ReceiptText,
   RotateCcw,
   Scale,
+  Settings,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -43,67 +46,55 @@ import {
 } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useGuidedTour } from "@/components/onboarding/guided-tour-provider";
+import {
+  APP_MODULE_GROUPS,
+  AppModuleId,
+  createDefaultModuleVisibilityConfig,
+  isModuleVisible,
+  isPathnameHidden,
+  ModuleVisibilityConfig,
+} from "@/domain/settings/module-visibility";
 import { cn } from "@/lib/utils";
 import { useDemoUser } from "./demo-user-context";
 
-interface NavGroup {
-  label: string;
-  items: Array<{
-    href: string;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }>;
-}
-
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: "Operación diaria",
-    items: [
-      { href: "/", label: "Panel principal", icon: LayoutDashboard },
-      { href: "/pos", label: "Punto de Venta (POS)", icon: ShoppingCart },
-      { href: "/facturas", label: "Facturas y Notas", icon: FileText },
-      { href: "/caja", label: "Caja y Turnos", icon: Wallet },
-    ],
-  },
-  {
-    label: "Gestión comercial",
-    items: [
-      { href: "/cuentas-por-cobrar", label: "Cuentas por Cobrar", icon: Landmark },
-      { href: "/cuentas-por-pagar", label: "Cuentas por Pagar", icon: CreditCard },
-      { href: "/inventario", label: "Inventario", icon: Package },
-      { href: "/compras", label: "Compras y DMC", icon: ReceiptText },
-    ],
-  },
-  {
-    label: "Contabilidad",
-    items: [
-      { href: "/activos-fijos", label: "Activo Fijo", icon: Building2 },
-      { href: "/estados-financieros", label: "Estados Financieros", icon: Scale },
-    ],
-  },
-  {
-    label: "Cumplimiento SAR",
-    items: [
-      { href: "/cai", label: "Semáforo CAI", icon: ShieldCheck },
-      { href: "/reportes", label: "Reportes e ISV", icon: BarChart3 },
-      { href: "/auditoria", label: "Bitácora de Auditoría", icon: BookOpenCheck },
-      { href: "/acuerdo-739-2026", label: "Preparación 739-2026", icon: FileCode2 },
-    ],
-  },
-];
+const MODULE_ICONS: Readonly<Record<AppModuleId, React.ComponentType<{ className?: string }>>> = {
+  dashboard: LayoutDashboard,
+  pos: ShoppingCart,
+  facturas: FileText,
+  caja: Wallet,
+  "cuentas-por-cobrar": Landmark,
+  "cuentas-por-pagar": CreditCard,
+  inventario: Package,
+  compras: ReceiptText,
+  bancos: Banknote,
+  "activos-fijos": Building2,
+  "estados-financieros": Scale,
+  cai: ShieldCheck,
+  reportes: BarChart3,
+  auditoria: BookOpenCheck,
+  "acuerdo-739-2026": FileCode2,
+  configuracion: Settings,
+};
 
 function SidebarContent({
   companyName,
   companyRtn,
   fiscalMode,
+  moduleVisibility,
   onNavigate,
 }: {
   companyName: string;
   companyRtn: string;
   fiscalMode: string;
+  moduleVisibility: ModuleVisibilityConfig;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+
+  const visibleGroups = APP_MODULE_GROUPS.map((group) => ({
+    ...group,
+    items: group.modules.filter((m) => isModuleVisible(moduleVisibility, m.id)),
+  })).filter((group) => group.items.length > 0);
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -122,13 +113,13 @@ function SidebarContent({
       </div>
 
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.label} className="space-y-1">
+        {visibleGroups.map((group) => (
+          <div key={group.id} className="space-y-1">
             <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {group.label}
             </p>
             {group.items.map((item) => {
-              const Icon = item.icon;
+              const Icon = MODULE_ICONS[item.id];
               const isActive =
                 item.href === "/"
                   ? pathname === "/"
@@ -172,16 +163,24 @@ export function AppShell({
   companyName,
   companyRtn,
   fiscalMode,
+  moduleVisibility = createDefaultModuleVisibilityConfig(),
+  showQuickPosButton = true,
   children,
 }: {
   companyName: string;
   companyRtn: string;
   fiscalMode: string;
+  moduleVisibility?: ModuleVisibilityConfig;
+  showQuickPosButton?: boolean;
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
   const { users, activeUser, setActiveUserId } = useDemoUser();
   const { currentTour, startCurrentPageTour, resetAllTours } = useGuidedTour();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const canShowPosShortcut = showQuickPosButton && isModuleVisible(moduleVisibility, "pos");
+  const currentRouteHidden = isPathnameHidden(moduleVisibility, pathname);
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -195,6 +194,7 @@ export function AppShell({
             companyName={companyName}
             companyRtn={companyRtn}
             fiscalMode={fiscalMode}
+            moduleVisibility={moduleVisibility}
           />
         </div>
       </aside>
@@ -217,6 +217,7 @@ export function AppShell({
                   companyName={companyName}
                   companyRtn={companyRtn}
                   fiscalMode={fiscalMode}
+                  moduleVisibility={moduleVisibility}
                   onNavigate={() => setMobileOpen(false)}
                 />
               </SheetContent>
@@ -272,16 +273,31 @@ export function AppShell({
               </Select>
             </div>
 
-            <Button asChild size="sm" className="gap-1.5">
-              <Link href="/pos">
-                <ShoppingCart className="h-4 w-4" />
-                <span className="hidden sm:inline">Abrir POS</span>
-              </Link>
-            </Button>
+            {canShowPosShortcut && (
+              <Button asChild size="sm" className="gap-1.5">
+                <Link href="/pos">
+                  <ShoppingCart className="h-4 w-4" />
+                  <span className="hidden sm:inline">Abrir POS</span>
+                </Link>
+              </Button>
+            )}
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6">{children}</main>
+        <main className="flex-1 p-4 lg:p-6">
+          {currentRouteHidden && (
+            <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950">
+              <div className="flex items-center gap-2">
+                <EyeOff className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>Este módulo está oculto en el mapa de módulos de la aplicación.</span>
+              </div>
+              <Button asChild size="sm" variant="outline" className="h-7 bg-white text-xs">
+                <Link href="/configuracion?tab=modulos">Administrar en Configuración</Link>
+              </Button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

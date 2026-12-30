@@ -179,7 +179,13 @@ function computePopoverPosition(
   };
 }
 
-export function GuidedTourProvider({ children }: { children: React.ReactNode }) {
+export function GuidedTourProvider({
+  children,
+  autoStartEnabled = true,
+}: {
+  children: React.ReactNode;
+  autoStartEnabled?: boolean;
+}) {
   const pathname = usePathname();
   const currentTour = useMemo(() => getTourForPathname(pathname), [pathname]);
 
@@ -261,7 +267,7 @@ export function GuidedTourProvider({ children }: { children: React.ReactNode }) 
 
   // Primera visita a cada página: lanzar recorrido automáticamente una sola vez
   useEffect(() => {
-    if (!currentTour) return;
+    if (!autoStartEnabled || !currentTour) return;
     const seen = readSeenTours();
     if (seen.includes(currentTour.key)) return;
 
@@ -270,7 +276,7 @@ export function GuidedTourProvider({ children }: { children: React.ReactNode }) 
     }, 450);
 
     return () => window.clearTimeout(timer);
-  }, [currentTour, launchTour]);
+  }, [autoStartEnabled, currentTour, launchTour]);
 
   // Seguir posición del elemento resaltado al abrir, desplazarse o redimensionar
   useEffect(() => {

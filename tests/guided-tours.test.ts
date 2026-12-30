@@ -20,14 +20,16 @@ describe("guided-tours (recorrido guiado por página)", () => {
     expect(resolveTourKeyForPathname("/reportes")).toBe("reportes");
     expect(resolveTourKeyForPathname("/auditoria")).toBe("auditoria");
     expect(resolveTourKeyForPathname("/acuerdo-739-2026")).toBe("acuerdo-739");
+    expect(resolveTourKeyForPathname("/bancos")).toBe("bancos");
     expect(resolveTourKeyForPathname("/activos-fijos")).toBe("activos-fijos");
     expect(resolveTourKeyForPathname("/estados-financieros")).toBe("estados-financieros");
+    expect(resolveTourKeyForPathname("/configuracion")).toBe("configuracion");
     expect(resolveTourKeyForPathname("/ruta-desconocida")).toBeNull();
   });
 
   it("todas las guías definidas tienen pasos válidos con título y descripción", () => {
     const keys = Object.keys(GUIDED_TOURS);
-    expect(keys.length).toBe(15);
+    expect(keys.length).toBe(17);
 
     for (const key of keys) {
       const tour = GUIDED_TOURS[key]!;

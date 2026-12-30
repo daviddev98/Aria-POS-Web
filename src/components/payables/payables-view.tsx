@@ -108,7 +108,16 @@ interface SupplierOption {
   phone: string | null;
 }
 
+interface BankAccountOption {
+  id: string;
+  accountCode: string;
+  bankName: string;
+  accountName: string;
+  isDefault: boolean;
+}
+
 const NEW_SUPPLIER_VALUE = "__NEW__";
+const NO_BANK_VALUE = "__NONE__";
 
 const FREQUENCY_LABELS: Record<string, string> = {
   MENSUAL: "Mensual",
@@ -127,11 +136,13 @@ export function PayablesView({
   rows,
   suppliers,
   openCashSessionId,
+  bankAccounts = [],
 }: {
   defaultDateIso: string;
   rows: PayableRow[];
   suppliers: SupplierOption[];
   openCashSessionId: string | null;
+  bankAccounts?: BankAccountOption[];
 }) {
   const router = useRouter();
   const { activeUser } = useDemoUser();
@@ -166,6 +177,9 @@ export function PayablesView({
   const [payTarget, setPayTarget] = useState<PayableRow | null>(null);
   const [payAmountStr, setPayAmountStr] = useState("");
   const [payMethod, setPayMethod] = useState<PayablePaymentMethod>("TRANSFERENCIA");
+  const [payBankAccountId, setPayBankAccountId] = useState<string>(
+    bankAccounts.find((b) => b.isDefault)?.id ?? bankAccounts[0]?.id ?? NO_BANK_VALUE,
+  );
   const [payReference, setPayReference] = useState("");
   const [payNotes, setPayNotes] = useState("");
   const [deductCash, setDeductCash] = useState(true);
@@ -243,6 +257,9 @@ export function PayablesView({
         : row.balanceCents);
     setPayAmountStr((defaultPayCents / 100).toFixed(2));
     setPayMethod("TRANSFERENCIA");
+    setPayBankAccountId(
+      bankAccounts.find((b) => b.isDefault)?.id ?? bankAccounts[0]?.id ?? NO_BANK_VALUE,
+    );
     setPayReference("");
     setPayNotes("");
     setDeductCash(Boolean(openCashSessionId));
@@ -334,6 +351,8 @@ export function PayablesView({
       payableId: payTarget.id,
       userId: activeUser.id,
       cashSessionId: payMethod === "EFECTIVO" && deductCash ? openCashSessionId : null,
+      bankAccountId:
+        payMethod !== "EFECTIVO" && payBankAccountId !== NO_BANK_VALUE ? payBankAccountId : null,
       amountCents: payAmountCents,
       method: payMethod,
       reference: payReference.trim() || null,
@@ -916,6 +935,25 @@ export function PayablesView({
                 </SelectContent>
               </Select>
             </div>
+            {payMethod !== "EFECTIVO" && bankAccounts.length > 0 && (
+              <div className="space-y-1">
+                <Label>Cuenta bancaria a debitar (1102)</Label>
+                <Select value={payBankAccountId} onValueChange={setPayBankAccountId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccionar cuenta bancaria" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bankAccounts.map((acc) => (
+                      <SelectItem key={acc.id} value={acc.id}>
+                        {acc.accountCode} · {acc.bankName} ({acc.accountName})
+                      </SelectItem>
+                    ))}
+                    <SelectItem value={NO_BANK_VALUE}>No registrar movimiento en Bancos</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <div className="space-y-1">
               <Label>Referencia / N.º Cheque</Label>
               <Input

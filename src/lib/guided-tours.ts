@@ -394,6 +394,33 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  bancos: {
+    key: "bancos",
+    pageTitle: "Gestión de Bancos",
+    steps: [
+      {
+        target: "bancos-kpis",
+        title: "Liquidez bancaria y partidas en tránsito",
+        description:
+          "Consolida el saldo total en libros de tus cuentas bancarias (cuenta contable 1102), el saldo conciliado y los depósitos o cheques pendientes de compensar.",
+        side: "bottom",
+      },
+      {
+        target: "bancos-accounts",
+        title: "Cuentas bancarias de la empresa",
+        description:
+          "Selecciona cualquier cuenta de cheques, ahorro o planilla para consultar su libro auxiliar, registrar traspasos entre cuentas propias o conciliar contra el estado de cuenta.",
+        side: "bottom",
+      },
+      {
+        target: "bancos-tabs",
+        title: "Libro Auxiliar y Conciliación Bancaria",
+        description:
+          "Cada movimiento muestra su asiento de partida doble (Debe/Haber) y alimenta automáticamente el Balance General y el Estado de Resultados.",
+        side: "top",
+      },
+    ],
+  },
   "activos-fijos": {
     key: "activos-fijos",
     pageTitle: "Activo Fijo",
@@ -448,6 +475,33 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  configuracion: {
+    key: "configuracion",
+    pageTitle: "Configuración",
+    steps: [
+      {
+        target: "cfg-kpis",
+        title: "Estado general del sistema",
+        description:
+          "Muestra la empresa emisora activa, cuántos módulos y paneles están visibles, los usuarios habilitados y el régimen fiscal vigente.",
+        side: "bottom",
+      },
+      {
+        target: "cfg-tabs",
+        title: "Parámetros, Mapa de Módulos y Usuarios",
+        description:
+          "Alterna entre los parámetros generales del app, el mapa interactivo para mostrar u ocultar paneles completos o parciales y el directorio de usuarios listo para autenticación real.",
+        side: "bottom",
+      },
+      {
+        target: "cfg-general-form",
+        title: "Datos de empresa, SAR y preferencias",
+        description:
+          "Actualiza RTN, razón social, umbrales del semáforo CAI, parámetros contables y preferencias de interfaz como el botón rápido POS o las guías automáticas.",
+        side: "top",
+      },
+    ],
+  },
 };
 
 /**
@@ -469,8 +523,10 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized === "/reportes") return "reportes";
   if (normalized === "/auditoria") return "auditoria";
   if (normalized === "/acuerdo-739-2026") return "acuerdo-739";
+  if (normalized === "/bancos") return "bancos";
   if (normalized === "/activos-fijos") return "activos-fijos";
   if (normalized === "/estados-financieros") return "estados-financieros";
+  if (normalized === "/configuracion") return "configuracion";
 
   return null;
 }

@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ReceivablesPage() {
   const todayIso = formatIsoCalendarDate(new Date());
-  const [company, receivables, openCashSession] = await Promise.all([
+  const [company, receivables, openCashSession, bankAccounts] = await Promise.all([
     prisma.company.findFirstOrThrow(),
     prisma.receivable.findMany({
       include: {
@@ -18,6 +18,17 @@ export default async function ReceivablesPage() {
       orderBy: [{ dueDate: "asc" }],
     }),
     prisma.cashSession.findFirst({ where: { status: "ABIERTA" } }),
+    prisma.bankAccount.findMany({
+      where: { isActive: true },
+      orderBy: [{ isDefault: "desc" }, { accountCode: "asc" }],
+      select: {
+        id: true,
+        accountCode: true,
+        bankName: true,
+        accountName: true,
+        isDefault: true,
+      },
+    }),
   ]);
 
   const rows = receivables.map((r) => {
@@ -61,5 +72,11 @@ export default async function ReceivablesPage() {
     };
   });
 
-  return <ReceivablesView rows={rows} openCashSessionId={openCashSession?.id ?? null} />;
+  return (
+    <ReceivablesView
+      rows={rows}
+      openCashSessionId={openCashSession?.id ?? null}
+      bankAccounts={bankAccounts}
+    />
+  );
 }
