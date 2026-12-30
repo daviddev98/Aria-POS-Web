@@ -7,6 +7,7 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   Printer,
   Search,
 } from "lucide-react";
@@ -156,7 +157,16 @@ export function AccountingBooksView({ data }: { data: AccountingBooksViewData })
     return books.ledger.accounts.filter((a) => a.code === selectedAccountCode);
   }, [activeLedgerAccounts, books.ledger.accounts, selectedAccountCode]);
 
-  const csvQuery = `year=${period.year}&month=${period.month}&scope=${period.scope}&source=${period.sourceFilter}`;
+  const baseExportQuery = `year=${period.year}&month=${period.month}&scope=${period.scope}&source=${period.sourceFilter}`;
+  const buildExcelHref = (book: "diario" | "mayor" | "ambos") => {
+    const extra = new URLSearchParams();
+    if (entrySourceFilter !== "TODOS") extra.set("entrySource", entrySourceFilter);
+    if (journalSearch.trim()) extra.set("search", journalSearch.trim());
+    if (selectedAccountCode !== "ALL_ACTIVE") extra.set("account", selectedAccountCode);
+    const suffix = extra.toString();
+    return `/api/exports/accounting-books?format=xlsx&book=${book}&${baseExportQuery}${suffix ? `&${suffix}` : ""}`;
+  };
+  const csvHref = `/api/exports/accounting-books?format=csv&book=${activeTab}&${baseExportQuery}`;
 
   const showJournalOnScreen = activeTab === "diario";
   const showLedgerOnScreen = activeTab === "mayor";
@@ -247,12 +257,40 @@ export function AccountingBooksView({ data }: { data: AccountingBooksViewData })
             </SelectContent>
           </Select>
 
-          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
-            <a href={`/api/exports/accounting-books?book=${activeTab}&${csvQuery}`}>
-              <Download className="h-3.5 w-3.5" />
-              CSV {activeTab === "diario" ? "Diario" : "Mayor"}
-            </a>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Exportar Excel (.xlsx)
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem asChild className="gap-2 text-xs">
+                <a href={buildExcelHref("diario")}>
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  Excel Libro Diario (.xlsx)
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 text-xs">
+                <a href={buildExcelHref("mayor")}>
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  Excel Libro Mayor (.xlsx)
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 text-xs font-medium">
+                <a href={buildExcelHref("ambos")}>
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />
+                  Excel Ambos (Diario + Mayor)
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="gap-2 text-xs text-muted-foreground">
+                <a href={csvHref}>
+                  <Download className="h-3.5 w-3.5" />
+                  CSV {activeTab === "diario" ? "Libro Diario" : "Libro Mayor"}
+                </a>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -385,15 +423,23 @@ export function AccountingBooksView({ data }: { data: AccountingBooksViewData })
           </button>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => triggerPrint(activeTab)}
-        >
-          <Printer className="h-3.5 w-3.5" />
-          Imprimir {activeTab === "diario" ? "Libro Diario" : "Libro Mayor"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
+            <a href={buildExcelHref(activeTab)}>
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+              Excel {activeTab === "diario" ? "Libro Diario" : "Libro Mayor"}
+            </a>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => triggerPrint(activeTab)}
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Imprimir {activeTab === "diario" ? "Libro Diario" : "Libro Mayor"}
+          </Button>
+        </div>
       </div>
 
       {/* ==================== SECCIÓN 1: LIBRO DIARIO GENERAL ==================== */}

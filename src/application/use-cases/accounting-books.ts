@@ -1,10 +1,12 @@
 import {
+  AccountingBookSource,
   buildAccountingBooks,
   exportGeneralJournalCsv,
   exportGeneralLedgerCsv,
   RawBookEntry,
   RawBookEntryLine,
 } from "@/domain/accounting/accounting-books";
+import { buildAccountingBooksExcelBuffer } from "@/infrastructure/exports/accounting-books-excel";
 import {
   calculatePeriodDepreciationExpenseCents,
   FixedAssetCategoryCode,
@@ -617,5 +619,66 @@ export async function exportAccountingBookCsvUseCase(input: {
     rtn: data.company.rtn,
     periodLabel: data.period.periodLabel,
     journal: data.books.journal,
+  });
+}
+
+export async function exportAccountingBookExcelUseCase(input: {
+  book: "diario" | "mayor" | "ambos";
+  year: number;
+  month: number;
+  scope: AccountingBookScope;
+  sourceFilter: AccountingBookSourceFilter;
+  entrySource?: "TODOS" | AccountingBookSource;
+  search?: string;
+  accountCode?: string;
+}): Promise<Buffer> {
+  const data = await getAccountingBooksUseCase({
+    year: input.year,
+    month: input.month,
+    scope: input.scope,
+    sourceFilter: input.sourceFilter,
+  });
+
+  const q = (input.search ?? "").trim().toLowerCase();
+  const filteredJournalEntries = data.books.journal.entries.filter((entry) => {
+    if (input.entrySource && input.entrySource !== "TODOS" && entry.source !== input.entrySource) {
+      return false;
+    }
+    if (q.length > 0) {
+      const lineHay = entry.lines
+        .map((l) => `${l.accountCode} ${l.accountName} ${l.memo ?? ""}`)
+        .join(" ");
+      const hay =
+        `${entry.seatCode} ${entry.reference} ${entry.description} ${entry.sourceLabel} ${lineHay}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const activeLedgerAccounts = data.books.ledger.accounts.filter(
+    (a) => a.movements.length > 0 || a.openingBalanceCents !== 0,
+  );
+  const accountCode = input.accountCode ?? "ALL_ACTIVE";
+  const visibleLedgerAccounts =
+    accountCode === "ALL_CATALOG"
+      ? data.books.ledger.accounts
+      : accountCode === "ALL_ACTIVE"
+        ? activeLedgerAccounts
+        : data.books.ledger.accounts.filter((a) => a.code === accountCode);
+
+  return buildAccountingBooksExcelBuffer({
+    book: input.book,
+    company: {
+      legalName: data.company.legalName,
+      rtn: data.company.rtn,
+    },
+    period: {
+      periodLabel: data.period.periodLabel,
+      periodStartFormatted: data.period.periodStartFormatted,
+      periodEndFormatted: data.period.periodEndFormatted,
+    },
+    books: data.books,
+    filteredJournalEntries,
+    visibleLedgerAccounts,
   });
 }
