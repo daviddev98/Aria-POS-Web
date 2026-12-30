@@ -394,6 +394,60 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  "activos-fijos": {
+    key: "activos-fijos",
+    pageTitle: "Activo Fijo",
+    steps: [
+      {
+        target: "af-kpis",
+        title: "Propiedad, Planta y Equipo",
+        description:
+          "Muestra el costo histórico bruto, la depreciación acumulada en línea recta (SAR Honduras), el valor neto en libros que alimenta el Balance General y el gasto mensual actual.",
+        side: "bottom",
+      },
+      {
+        target: "af-filters",
+        title: "Filtros por categoría y estado",
+        description:
+          "Filtra bienes por categoría SAR (edificios, vehículos, maquinaria, mobiliario, cómputo, herramientas o terrenos) y estado (activos, depreciados o bajas).",
+        side: "bottom",
+      },
+      {
+        target: "af-table",
+        title: "Registro auxiliar y bajas",
+        description:
+          "Controla el avance de depreciación respetando el valor residual del 1 %, da de baja bienes obsoletos o vendidos y exporta el registro auxiliar en CSV.",
+        side: "top",
+      },
+    ],
+  },
+  "estados-financieros": {
+    key: "estados-financieros",
+    pageTitle: "Estados Financieros",
+    steps: [
+      {
+        target: "ef-controls",
+        title: "Período, patrimonio y exportación",
+        description:
+          "Elige vista Mensual o Acumulado anual, ajusta capital social o reserva legal, exporta a CSV o imprime con formato formal NIIF para las PYMES (Honduras).",
+        side: "bottom",
+      },
+      {
+        target: "ef-kpis",
+        title: "Resumen financiero y razones clave",
+        description:
+          "Resume activos totales con verificación de cuadre contable, resultado neto del período, patrimonio y razón de liquidez corriente.",
+        side: "bottom",
+      },
+      {
+        target: "ef-tabs",
+        title: "Balance General, Resultados y Balanza",
+        description:
+          "Alterna entre el Estado de Situación Financiera (Sec. 4), Estado de Resultados con ISR 25 % y Reserva Legal 5 % (Sec. 5) y la Balanza de Comprobación.",
+        side: "top",
+      },
+    ],
+  },
 };
 
 /**
@@ -415,6 +469,8 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized === "/reportes") return "reportes";
   if (normalized === "/auditoria") return "auditoria";
   if (normalized === "/acuerdo-739-2026") return "acuerdo-739";
+  if (normalized === "/activos-fijos") return "activos-fijos";
+  if (normalized === "/estados-financieros") return "estados-financieros";
 
   return null;
 }

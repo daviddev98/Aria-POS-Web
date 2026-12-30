@@ -197,6 +197,48 @@ export const recordPayablePaymentSchema = z.object({
   deductFromCashSession: z.boolean().default(false),
 });
 
+export const fixedAssetCategorySchema = z.enum([
+  "TERRENO",
+  "EDIFICIO",
+  "MAQUINARIA",
+  "MOBILIARIO",
+  "VEHICULO",
+  "COMPUTO",
+  "HERRAMIENTAS",
+]);
+
+export const createFixedAssetSchema = z.object({
+  userId: z.string().min(1),
+  assetCode: z.string().trim().min(2, "El código del activo es obligatorio."),
+  name: z.string().trim().min(3, "La descripción del activo es obligatoria."),
+  category: fixedAssetCategorySchema,
+  location: z.string().trim().optional().nullable(),
+  serialNumber: z.string().trim().optional().nullable(),
+  supplierName: z.string().trim().optional().nullable(),
+  invoiceReference: z.string().trim().optional().nullable(),
+  acquisitionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de adquisición inválida."),
+  acquisitionCostCents: z.number().int().positive("El costo debe ser mayor que cero."),
+  residualValueCents: z.number().int().nonnegative().optional(),
+  usefulLifeYears: z.number().int().min(0).max(100).optional(),
+  notes: z.string().trim().optional().nullable(),
+});
+
+export const disposeFixedAssetSchema = z.object({
+  assetId: z.string().min(1),
+  userId: z.string().min(1),
+  disposalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de baja inválida."),
+  disposalReason: z.string().trim().min(3, "Debe indicar el motivo de la baja."),
+  disposalAmountCents: z.number().int().nonnegative().default(0),
+});
+
+export const updateAccountingConfigSchema = z.object({
+  userId: z.string().min(1),
+  socialCapitalCents: z.number().int().nonnegative(),
+  priorLegalReserveCents: z.number().int().nonnegative(),
+  openingCashCents: z.number().int().nonnegative(),
+  applySolidarityContribution: z.boolean(),
+});
+
 export const updateFiscalConfigSchema = z.object({
   userId: z.string().min(1),
   fiscalMode: z.enum(["CAI_LOCAL", "SAR_ELECTRONIC_739_2026"]),

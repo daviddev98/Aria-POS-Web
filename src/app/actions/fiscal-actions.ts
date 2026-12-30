@@ -2,6 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
+import {
+  createFixedAssetUseCase,
+  disposeFixedAssetUseCase,
+  updateAccountingConfigUseCase,
+} from "@/application/use-cases/accounting";
 import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
 import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
 import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
@@ -70,6 +75,8 @@ function revalidateAll() {
   revalidatePath("/caja");
   revalidatePath("/cuentas-por-cobrar");
   revalidatePath("/cuentas-por-pagar");
+  revalidatePath("/activos-fijos");
+  revalidatePath("/estados-financieros");
   revalidatePath("/inventario");
   revalidatePath("/compras");
   revalidatePath("/reportes");
@@ -367,6 +374,69 @@ export async function recordPayablePaymentAction(input: {
     const payment = await recordPayablePaymentUseCase(input);
     revalidateAll();
     return { ok: true, data: { id: payment.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createFixedAssetAction(input: {
+  userId: string;
+  assetCode: string;
+  name: string;
+  category:
+    | "TERRENO"
+    | "EDIFICIO"
+    | "MAQUINARIA"
+    | "MOBILIARIO"
+    | "VEHICULO"
+    | "COMPUTO"
+    | "HERRAMIENTAS";
+  location?: string | null;
+  serialNumber?: string | null;
+  supplierName?: string | null;
+  invoiceReference?: string | null;
+  acquisitionDate: string;
+  acquisitionCostCents: number;
+  residualValueCents?: number;
+  usefulLifeYears?: number;
+  notes?: string | null;
+}): Promise<ActionResult<{ id: string; assetCode: string }>> {
+  try {
+    const asset = await createFixedAssetUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: asset.id, assetCode: asset.assetCode } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function disposeFixedAssetAction(input: {
+  assetId: string;
+  userId: string;
+  disposalDate: string;
+  disposalReason: string;
+  disposalAmountCents: number;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const asset = await disposeFixedAssetUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: asset.id } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function updateAccountingConfigAction(input: {
+  userId: string;
+  socialCapitalCents: number;
+  priorLegalReserveCents: number;
+  openingCashCents: number;
+  applySolidarityContribution: boolean;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const updated = await updateAccountingConfigUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id } };
   } catch (err) {
     return handleActionError(err);
   }

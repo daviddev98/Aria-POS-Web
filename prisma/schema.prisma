@@ -26,6 +26,10 @@ model Company {
   caiCritPercent              Int             @default(5)
   caiWarnDays                 Int             @default(30)
   caiCritDays                 Int             @default(7)
+  socialCapitalCents          Int             @default(150000000) // L 1,500,000.00
+  priorLegalReserveCents      Int             @default(12000000)  // L 120,000.00 (Art. 32 C.Com.)
+  openingCashCents            Int             @default(45000000)  // L 450,000.00
+  applySolidarityContribution Boolean         @default(true)
   isDemoMode                  Boolean         @default(true)
   createdAt                   DateTime        @default(now())
   updatedAt                   DateTime        @updatedAt
@@ -93,6 +97,7 @@ model User {
   receivablePayments ReceivablePayment[]
   payablePayments    PayablePayment[]
   purchases          Purchase[]
+  fixedAssets        FixedAsset[]
 }
 
 model Customer {
@@ -124,6 +129,7 @@ model Product {
   category           String
   unit               String        @default("UND")
   unitPriceCents     Int
+  unitCostCents      Int           @default(0) // Costo histórico NIIF PYMES Sección 13
   taxTreatment       String        // GRAVADO_15 | GRAVADO_18 | EXENTO | EXONERADO | TASA_CERO
   priceIncludesIsv   Boolean       @default(false)
   stockMilliUnits    Int           @default(0) // Milésimas enteras (1000 = 1.000)
@@ -523,6 +529,34 @@ model PayablePayment {
   user          User         @relation(fields: [userId], references: [id])
   cashSessionId String?
   cashSession   CashSession? @relation(fields: [cashSessionId], references: [id])
+}
+
+model FixedAsset {
+  id                   String   @id @default(cuid())
+  assetCode            String   @unique
+  name                 String
+  category             String   // TERRENO | EDIFICIO | MAQUINARIA | MOBILIARIO | VEHICULO | COMPUTO | HERRAMIENTAS
+  location             String?
+  serialNumber         String?
+  supplierName         String?
+  invoiceReference     String?
+  acquisitionDate      String   // YYYY-MM-DD
+  acquisitionCostCents Int
+  residualValueCents   Int
+  usefulLifeYears      Int
+  depreciationMethod   String   @default("LINEA_RECTA")
+  status               String   @default("ACTIVO") // ACTIVO | DADO_DE_BAJA
+  disposalDate         String?
+  disposalReason       String?
+  disposalAmountCents  Int?
+  notes                String?
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id])
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([category])
+  @@index([status])
 }
 
 model AuditLogEntry {

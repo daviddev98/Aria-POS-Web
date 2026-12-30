@@ -8,6 +8,11 @@ import {
   allocatePaymentToInstallments,
   generateInstallmentSchedule,
 } from "../src/domain/sales/payables";
+import {
+  calculateDefaultResidualCents,
+  FIXED_ASSET_CATEGORIES,
+  FixedAssetCategoryCode,
+} from "../src/domain/accounting/fixed-assets";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -25,6 +30,7 @@ async function main() {
 
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
+  await prisma.fixedAsset.deleteMany();
   await prisma.payablePayment.deleteMany();
   await prisma.payableInstallment.deleteMany();
   await prisma.payable.deleteMany();
@@ -257,6 +263,7 @@ async function main() {
         category: p.category,
         unit: p.unit,
         unitPriceCents: p.unitPriceCents,
+        unitCostCents: Math.round((p.unitPriceCents * 65) / 100),
         taxTreatment: p.taxTreatment,
         priceIncludesIsv: p.priceIncludesIsv,
         stockMilliUnits: p.stock,
@@ -1277,6 +1284,149 @@ async function main() {
         originalAmountCents: creditPayable.originalAmountCents,
         installmentCount: creditPayable.installmentCount,
         dueDate: creditPayable.dueDate,
+      },
+      createdAt: now,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
+
+  // 14. Registro Auxiliar de Activos Fijos (Reglamento Depreciación SAR Honduras + NIIF PYMES Sec. 17)
+  const fixedAssetSeeds: Array<{
+    assetCode: string;
+    name: string;
+    category: FixedAssetCategoryCode;
+    location: string;
+    serialNumber?: string;
+    supplierName: string;
+    invoiceReference: string;
+    acquisitionDate: string;
+    costCents: number;
+    status: "ACTIVO" | "DADO_DE_BAJA";
+    disposalDate?: string;
+    disposalReason?: string;
+    disposalAmountCents?: number;
+  }> = [
+    {
+      assetCode: "AF-EDIF-001",
+      name: "Bodega principal y mejoras de local comercial",
+      category: "EDIFICIO",
+      location: "Casa Matriz Tegucigalpa",
+      supplierName: "Constructora del Centro, S.A.",
+      invoiceReference: "001-002-01-00004120",
+      acquisitionDate: isoDateOffset(now, -730), // hace 2 años
+      costCents: 68_000_000, // L 680,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-VEH-001",
+      name: "Pick-up de reparto Toyota Hilux 4x2",
+      category: "VEHICULO",
+      location: "Flota Tegucigalpa",
+      serialNumber: "VIN-HN88451209",
+      supplierName: "Corporación Flores, S.A.",
+      invoiceReference: "000-003-01-00091204",
+      acquisitionDate: isoDateOffset(now, -545), // hace ~18 meses
+      costCents: 52_000_000, // L 520,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-MAQ-001",
+      name: "Montacargas eléctrico y estanterías industriales",
+      category: "MAQUINARIA",
+      location: "Bodega Central",
+      serialNumber: "MT-2025-4410",
+      supplierName: "Equipos Industriales de Honduras, S.A.",
+      invoiceReference: "CRED-EST-2026-001",
+      acquisitionDate: isoDateOffset(now, -365), // hace 1 año
+      costCents: 18_500_000, // L 185,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-MOB-001",
+      name: "Mobiliario de oficina, escritorios y mostradores",
+      category: "MOBILIARIO",
+      location: "Sala de Ventas y Administración",
+      supplierName: "Muebles y Diseño Catracho",
+      invoiceReference: "000-001-01-00002819",
+      acquisitionDate: isoDateOffset(now, -455), // hace ~15 meses
+      costCents: 9_200_000, // L 92,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-COMP-001",
+      name: "3 Estaciones POS, servidor e impresoras térmicas 80 mm",
+      category: "COMPUTO",
+      location: "Cajas 001 y Oficina",
+      serialNumber: "SRV-ARIA-2026",
+      supplierName: "Tecnología y Puntos de Venta Centroamérica",
+      invoiceReference: "CRED-POS-2026-008",
+      acquisitionDate: isoDateOffset(now, -180), // hace 6 meses
+      costCents: 7_800_000, // L 78,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-COMP-002",
+      name: "Computadora contable Dell OptiPlex (vida útil cumplida)",
+      category: "COMPUTO",
+      location: "Contabilidad",
+      serialNumber: "DL-OPT-2021-88",
+      supplierName: "Soluciones Informáticas HN",
+      invoiceReference: "001-001-01-00011022",
+      acquisitionDate: isoDateOffset(now, -1825), // hace 5 años -> 100% depreciado al 1% residual!
+      costCents: 2_400_000, // L 24,000.00
+      status: "ACTIVO",
+    },
+    {
+      assetCode: "AF-HER-001",
+      name: "Planta eléctrica auxiliar anterior (reemplazada)",
+      category: "HERRAMIENTAS",
+      location: "Bodega Central",
+      supplierName: "Ferretería Industrial",
+      invoiceReference: "000-002-01-00008812",
+      acquisitionDate: isoDateOffset(now, -900),
+      costCents: 3_500_000, // L 35,000.00
+      status: "DADO_DE_BAJA",
+      disposalDate: isoDateOffset(now, -60),
+      disposalReason: "Obsolescencia técnica y venta como chatarra",
+      disposalAmountCents: 500_000,
+    },
+  ];
+
+  for (const fa of fixedAssetSeeds) {
+    const policy = FIXED_ASSET_CATEGORIES[fa.category];
+    const residualValueCents = calculateDefaultResidualCents(fa.costCents, fa.category);
+    const created = await prisma.fixedAsset.create({
+      data: {
+        assetCode: fa.assetCode,
+        name: fa.name,
+        category: fa.category,
+        location: fa.location,
+        serialNumber: fa.serialNumber ?? null,
+        supplierName: fa.supplierName,
+        invoiceReference: fa.invoiceReference,
+        acquisitionDate: fa.acquisitionDate,
+        acquisitionCostCents: fa.costCents,
+        residualValueCents,
+        usefulLifeYears: policy.defaultUsefulLifeYears,
+        depreciationMethod: "LINEA_RECTA",
+        status: fa.status,
+        disposalDate: fa.disposalDate ?? null,
+        disposalReason: fa.disposalReason ?? null,
+        disposalAmountCents: fa.disposalAmountCents ?? null,
+        userId: admin.id,
+      },
+    });
+
+    await appendAuditEntry(prisma, {
+      eventType: "FIXED_ASSET_CREATED",
+      entityType: "FixedAsset",
+      entityId: created.id,
+      payload: {
+        assetCode: created.assetCode,
+        category: created.category,
+        acquisitionCostCents: created.acquisitionCostCents,
+        usefulLifeYears: created.usefulLifeYears,
       },
       createdAt: now,
       actorUserId: admin.id,

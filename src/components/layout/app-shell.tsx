@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   BookOpenCheck,
+  Building2,
   CreditCard,
   FileCode2,
   FileText,
@@ -16,6 +17,7 @@ import {
   Package,
   ReceiptText,
   RotateCcw,
+  Scale,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -70,6 +72,13 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/cuentas-por-pagar", label: "Cuentas por Pagar", icon: CreditCard },
       { href: "/inventario", label: "Inventario", icon: Package },
       { href: "/compras", label: "Compras y DMC", icon: ReceiptText },
+    ],
+  },
+  {
+    label: "Contabilidad",
+    items: [
+      { href: "/activos-fijos", label: "Activo Fijo", icon: Building2 },
+      { href: "/estados-financieros", label: "Estados Financieros", icon: Scale },
     ],
   },
   {
