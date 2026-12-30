@@ -108,6 +108,7 @@ function revalidateAll() {
   revalidatePath("/cuentas-por-pagar");
   revalidatePath("/bancos");
   revalidatePath("/partidas");
+  revalidatePath("/libros-contables");
   revalidatePath("/activos-fijos");
   revalidatePath("/estados-financieros");
   revalidatePath("/inventario");

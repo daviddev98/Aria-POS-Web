@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Banknote,
   BarChart3,
+  BookMarked,
   BookOpenCheck,
   BookText,
   Building2,
@@ -71,6 +72,7 @@ const MODULE_ICONS: Readonly<Record<AppModuleId, React.ComponentType<{ className
   transporte: Truck,
   bancos: Banknote,
   partidas: BookText,
+  "libros-contables": BookMarked,
   "activos-fijos": Building2,
   "estados-financieros": Scale,
   cai: ShieldCheck,

@@ -18,6 +18,7 @@ export type AppModuleId =
   | "transporte"
   | "bancos"
   | "partidas"
+  | "libros-contables"
   | "activos-fijos"
   | "estados-financieros"
   | "cai"
@@ -120,6 +121,12 @@ export const APP_MODULE_GROUPS: readonly AppGroupDefinition[] = [
     modules: [
       { id: "bancos", groupId: "contabilidad", href: "/bancos", label: "Bancos" },
       { id: "partidas", groupId: "contabilidad", href: "/partidas", label: "Partidas Contables" },
+      {
+        id: "libros-contables",
+        groupId: "contabilidad",
+        href: "/libros-contables",
+        label: "Libro Diario y Mayor",
+      },
       { id: "activos-fijos", groupId: "contabilidad", href: "/activos-fijos", label: "Activo Fijo" },
       {
         id: "estados-financieros",

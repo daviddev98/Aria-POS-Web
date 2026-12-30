@@ -441,6 +441,33 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  "libros-contables": {
+    key: "libros-contables",
+    pageTitle: "Libro Diario y Mayor",
+    steps: [
+      {
+        target: "libros-controls",
+        title: "Período, origen e impresión legal",
+        description:
+          "Selecciona mes o año, elige si deseas ver todos los asientos integrados o solo partidas manuales, descarga CSV o imprime directamente el Libro Diario, el Libro Mayor o ambos.",
+        side: "bottom",
+      },
+      {
+        target: "libros-kpis",
+        title: "Verificación de cuadre contable",
+        description:
+          "Confirma la cantidad de asientos cronológicos, cuentas mayorizadas y la igualdad exacta Debe = Haber conforme al Código de Comercio de Honduras.",
+        side: "bottom",
+      },
+      {
+        target: "libros-tabs",
+        title: "Libro Diario General y Libro Mayor General",
+        description:
+          "Alterna entre el registro cronológico del Libro Diario y las tarjetas por cuenta del Libro Mayor con saldo anterior, movimientos y saldo final listo para imprimir.",
+        side: "top",
+      },
+    ],
+  },
   "activos-fijos": {
     key: "activos-fijos",
     pageTitle: "Activo Fijo",
@@ -572,6 +599,7 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized === "/acuerdo-739-2026") return "acuerdo-739";
   if (normalized === "/bancos") return "bancos";
   if (normalized === "/partidas") return "partidas";
+  if (normalized === "/libros-contables") return "libros-contables";
   if (normalized === "/activos-fijos") return "activos-fijos";
   if (normalized === "/estados-financieros") return "estados-financieros";
   if (normalized === "/transporte") return "transporte";
