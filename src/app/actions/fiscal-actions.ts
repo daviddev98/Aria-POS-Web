@@ -23,6 +23,12 @@ import {
   updateModuleVisibilityUseCase,
   updateUserUseCase,
 } from "@/application/use-cases/settings";
+import {
+  createJournalEntryUseCase,
+  postJournalEntryUseCase,
+  reverseJournalEntryUseCase,
+  voidJournalEntryUseCase,
+} from "@/application/use-cases/journal-entries";
 import { cancelInvoiceUseCase } from "@/application/use-cases/cancel-invoice";
 import { emitInvoiceUseCase } from "@/application/use-cases/emit-invoice";
 import { emitCreditNoteUseCase, emitDebitNoteUseCase } from "@/application/use-cases/emit-notes";
@@ -93,6 +99,7 @@ function revalidateAll() {
   revalidatePath("/cuentas-por-cobrar");
   revalidatePath("/cuentas-por-pagar");
   revalidatePath("/bancos");
+  revalidatePath("/partidas");
   revalidatePath("/activos-fijos");
   revalidatePath("/estados-financieros");
   revalidatePath("/inventario");
@@ -716,6 +723,74 @@ export async function toggleUserActiveAction(input: {
     const updated = await toggleUserActiveUseCase(input);
     revalidateAll();
     return { ok: true, data: { id: updated.id, isActive: updated.isActive } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function createJournalEntryAction(input: {
+  userId: string;
+  entryDate: string;
+  entryType: "DIARIO" | "AJUSTE" | "APERTURA" | "CIERRE";
+  description: string;
+  reference?: string | null;
+  postImmediately: boolean;
+  lines: Array<{
+    accountCode: string;
+    memo?: string | null;
+    debitCents: number;
+    creditCents: number;
+  }>;
+}): Promise<ActionResult<{ id: string; entryNumber: string; status: string }>> {
+  try {
+    const created = await createJournalEntryUseCase(input);
+    revalidateAll();
+    return {
+      ok: true,
+      data: { id: created.id, entryNumber: created.entryNumber, status: created.status },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function postJournalEntryAction(input: {
+  journalEntryId: string;
+  userId: string;
+}): Promise<ActionResult<{ id: string; entryNumber: string }>> {
+  try {
+    const updated = await postJournalEntryUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id, entryNumber: updated.entryNumber } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function reverseJournalEntryAction(input: {
+  journalEntryId: string;
+  userId: string;
+  reversalDate: string;
+  reason: string;
+}): Promise<ActionResult<{ id: string; entryNumber: string }>> {
+  try {
+    const created = await reverseJournalEntryUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: created.id, entryNumber: created.entryNumber } };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function voidJournalEntryAction(input: {
+  journalEntryId: string;
+  userId: string;
+  reason: string;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const updated = await voidJournalEntryUseCase(input);
+    revalidateAll();
+    return { ok: true, data: { id: updated.id } };
   } catch (err) {
     return handleActionError(err);
   }

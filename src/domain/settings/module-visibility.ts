@@ -15,6 +15,7 @@ export type AppModuleId =
   | "inventario"
   | "compras"
   | "bancos"
+  | "partidas"
   | "activos-fijos"
   | "estados-financieros"
   | "cai"
@@ -104,6 +105,7 @@ export const APP_MODULE_GROUPS: readonly AppGroupDefinition[] = [
     label: "Contabilidad",
     modules: [
       { id: "bancos", groupId: "contabilidad", href: "/bancos", label: "Bancos" },
+      { id: "partidas", groupId: "contabilidad", href: "/partidas", label: "Partidas Contables" },
       { id: "activos-fijos", groupId: "contabilidad", href: "/activos-fijos", label: "Activo Fijo" },
       {
         id: "estados-financieros",

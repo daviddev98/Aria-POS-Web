@@ -20,6 +20,12 @@ import {
   calculateBankReconciliation,
   getBankCategoryPolicy,
 } from "../src/domain/accounting/banking";
+import {
+  formatJournalEntryNumber,
+  JournalEntryStatus,
+  JournalEntryType,
+  validateJournalEntryLines,
+} from "../src/domain/accounting/journal-entries";
 import { appendAuditEntry } from "../src/infrastructure/audit/prisma-audit-log";
 
 const prisma = new PrismaClient();
@@ -37,6 +43,8 @@ async function main() {
 
   // Limpiar en orden de dependencias
   await prisma.auditLogEntry.deleteMany();
+  await prisma.journalEntryLine.deleteMany();
+  await prisma.journalEntry.deleteMany();
   await prisma.bankReconciliation.deleteMany();
   await prisma.bankTransaction.deleteMany();
   await prisma.bankAccount.deleteMany();
@@ -1817,6 +1825,156 @@ async function main() {
     actorUserId: admin.id,
     actorName: admin.name,
   });
+
+  // 16. Libro Diario — Partidas Contables (NIIF PYMES Honduras)
+  const journalYear = now.getUTCFullYear();
+  const journalSeeds: Array<{
+    seq: number;
+    daysAgo: number;
+    entryType: JournalEntryType;
+    status: JournalEntryStatus;
+    reference: string;
+    description: string;
+    lines: Array<{ accountCode: string; memo: string; debitCents: number; creditCents: number }>;
+  }> = [
+    {
+      seq: 1,
+      daysAgo: 20,
+      entryType: "DIARIO",
+      status: "CONTABILIZADA",
+      reference: "POL-SEG-2026",
+      description: "Póliza anual de seguro contra incendio y robo de bodega (pagada por anticipado)",
+      lines: [
+        {
+          accountCode: "1106",
+          memo: "Seguro anual pagado por anticipado (12 meses)",
+          debitCents: 1_800_000, // L 18,000.00
+          creditCents: 0,
+        },
+        {
+          accountCode: "1102",
+          memo: "Pago póliza desde cuenta operativa BAC",
+          debitCents: 0,
+          creditCents: 1_800_000,
+        },
+      ],
+    },
+    {
+      seq: 2,
+      daysAgo: 5,
+      entryType: "AJUSTE",
+      status: "CONTABILIZADA",
+      reference: "AJ-SEG-12",
+      description: "Amortización mensual de póliza de seguro (1/12 correspondiente al mes)",
+      lines: [
+        {
+          accountCode: "5201",
+          memo: "Gasto de seguro devengado en el mes",
+          debitCents: 150_000, // L 1,500.00
+          creditCents: 0,
+        },
+        {
+          accountCode: "1106",
+          memo: "Amortización 1/12 seguro pagado por anticipado",
+          debitCents: 0,
+          creditCents: 150_000,
+        },
+      ],
+    },
+    {
+      seq: 3,
+      daysAgo: 3,
+      entryType: "AJUSTE",
+      status: "CONTABILIZADA",
+      reference: "PROV-LAB-12",
+      description: "Provisión mensual de aguinaldo, décimo cuarto mes y aportes patronales IHSS/RAP",
+      lines: [
+        {
+          accountCode: "5204",
+          memo: "Gasto mensual aguinaldo, 14.º mes y cargas sociales",
+          debitCents: 890_000, // L 8,900.00
+          creditCents: 0,
+        },
+        {
+          accountCode: "2105",
+          memo: "Provisión acumulada de obligaciones laborales por pagar",
+          debitCents: 0,
+          creditCents: 890_000,
+        },
+      ],
+    },
+    {
+      seq: 4,
+      daysAgo: 0,
+      entryType: "AJUSTE",
+      status: "BORRADOR",
+      reference: "BORR-SERV-12",
+      description: "Provisión de energía eléctrica y agua potable de cierre de mes (pendiente de aprobar)",
+      lines: [
+        {
+          accountCode: "5205",
+          memo: "Estimado factura ENEE y SANAA del mes",
+          debitCents: 420_000, // L 4,200.00
+          creditCents: 0,
+        },
+        {
+          accountCode: "2101",
+          memo: "Servicios públicos acumulados por pagar",
+          debitCents: 0,
+          creditCents: 420_000,
+        },
+      ],
+    },
+  ];
+
+  for (const j of journalSeeds) {
+    const validated = validateJournalEntryLines(j.lines);
+    const entryDate = isoDateOffset(now, -j.daysAgo);
+    const createdAt = addDays(now, -j.daysAgo);
+    const entryNumber = formatJournalEntryNumber(journalYear, j.seq);
+
+    const createdEntry = await prisma.journalEntry.create({
+      data: {
+        entryNumber,
+        entryDate,
+        entryType: j.entryType,
+        status: j.status,
+        description: j.description,
+        reference: j.reference,
+        totalDebitCents: validated.totalDebitCents,
+        totalCreditCents: validated.totalCreditCents,
+        postedAt: j.status === "CONTABILIZADA" ? createdAt : null,
+        userId: admin.id,
+        createdAt,
+        lines: {
+          create: validated.lines.map((l) => ({
+            lineNumber: l.lineNumber,
+            accountCode: l.accountCode,
+            accountName: l.accountName,
+            memo: l.memo,
+            debitCents: l.debitCents,
+            creditCents: l.creditCents,
+          })),
+        },
+      },
+    });
+
+    await appendAuditEntry(prisma, {
+      eventType: j.status === "CONTABILIZADA" ? "JOURNAL_ENTRY_POSTED" : "JOURNAL_ENTRY_CREATED",
+      entityType: "JournalEntry",
+      entityId: createdEntry.id,
+      payload: {
+        entryNumber: createdEntry.entryNumber,
+        entryType: createdEntry.entryType,
+        status: createdEntry.status,
+        totalDebitCents: createdEntry.totalDebitCents,
+        totalCreditCents: createdEntry.totalCreditCents,
+      },
+      createdAt,
+      actorUserId: admin.id,
+      actorName: admin.name,
+    });
+  }
 
   console.log("✔ Seed completado con éxito para Aria (Distribuidora La Ceiba, S. de R.L.).");
 }

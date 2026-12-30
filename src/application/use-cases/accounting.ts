@@ -18,6 +18,12 @@ import {
   exportFinancialStatementsCsv,
 } from "@/domain/accounting/financial-statements";
 import {
+  computeJournalAccountBalances,
+  JournalEntryStatus,
+  JournalEntryType,
+  PostedJournalEntryForLedger,
+} from "@/domain/accounting/journal-entries";
+import {
   calculateDefaultResidualCents,
   calculatePeriodDepreciationExpenseCents,
   evaluateFixedAsset,
@@ -259,6 +265,7 @@ export async function getFinancialStatementsUseCase(input: {
     cashMovements,
     fixedAssets,
     bankAccounts,
+    postedJournalEntries,
   ] = await Promise.all([
     prisma.company.findFirstOrThrow(),
     prisma.invoice.findMany({
@@ -313,7 +320,43 @@ export async function getFinancialStatementsUseCase(input: {
       },
       orderBy: { accountCode: "asc" },
     }),
+    prisma.journalEntry.findMany({
+      where: { status: "CONTABILIZADA", entryDate: { lte: asOfDateIso } },
+      include: { lines: true },
+    }),
   ]);
+
+  // Mayorización de partidas contables manuales (acumuladas al corte y del período)
+  const domainJournalEntries: PostedJournalEntryForLedger[] = postedJournalEntries.map((je) => ({
+    entryNumber: je.entryNumber,
+    entryDate: je.entryDate,
+    entryType: (je.entryType as JournalEntryType) || "DIARIO",
+    status: (je.status as JournalEntryStatus) || "CONTABILIZADA",
+    description: je.description,
+    reference: je.reference,
+    lines: je.lines.map((l) => ({
+      accountCode: l.accountCode,
+      accountName: l.accountName,
+      memo: l.memo,
+      debitCents: l.debitCents,
+      creditCents: l.creditCents,
+    })),
+  }));
+
+  const journalCumulativeMap = new Map(
+    computeJournalAccountBalances(domainJournalEntries, { toDateIso: asOfDateIso }).map((b) => [
+      b.code,
+      b.naturalBalanceCents,
+    ]),
+  );
+  const journalPeriodMap = new Map(
+    computeJournalAccountBalances(domainJournalEntries, {
+      fromDateIso: periodStartIso,
+      toDateIso: asOfDateIso,
+    }).map((b) => [b.code, b.naturalBalanceCents]),
+  );
+  const jCum = (code: string) => journalCumulativeMap.get(code) ?? 0;
+  const jPer = (code: string) => journalPeriodMap.get(code) ?? 0;
 
   // 1. Activos fijos y gasto de depreciación del período
   const assetInputs: FixedAssetInput[] = fixedAssets.map((fa) => ({
@@ -409,19 +452,38 @@ export async function getFinancialStatementsUseCase(input: {
     }
   }
 
-  // 3. Estado de Resultados del período seleccionado
-  const grossSalesNetOfIsvCents = sumMoney(periodInvoices.map((i) => i.subtotalCents));
+  // 3. Estado de Resultados del período seleccionado (integrando partidas contables del período)
+  const grossSalesNetOfIsvCents = addMoney(
+    sumMoney(periodInvoices.map((i) => i.subtotalCents)),
+    jPer("4101"),
+  );
   const salesReturnsCreditNotesCents = sumMoney(periodCreditNotes.map((cn) => cn.subtotalCents));
   const salesAdjustmentsDebitNotesCents = sumMoney(periodDebitNotes.map((dn) => dn.subtotalCents));
-  const costOfSalesCents = sumMoney(periodPurchases.map((p) => p.costAmountCents));
+  const costOfSalesCents = addMoney(
+    sumMoney(periodPurchases.map((p) => p.costAmountCents)),
+    jPer("5101"),
+  );
   const purchaseOperatingExpensesCents = sumMoney(
     periodPurchases.map((p) => addMoney(p.expenseAmountCents, p.nonDeductibleAmountCents)),
   );
-  const operatingExpensesCents = addMoney(
-    purchaseOperatingExpensesCents,
-    bankOperatingExpensesCents,
+  const journalOperatingExpensesCents = addMoney(
+    addMoney(jPer("5201"), jPer("5204")),
+    jPer("5205"),
   );
+  const operatingExpensesCents = addMoney(
+    addMoney(purchaseOperatingExpensesCents, bankOperatingExpensesCents),
+    journalOperatingExpensesCents,
+  );
+  const totalDepreciationExpenseCents = addMoney(periodDepreciationExpenseCents, jPer("5202"));
+  const totalFinancialIncomeCents = addMoney(
+    bankFinancialIncomeCents,
+    addMoney(jPer("4201"), jPer("4202")),
+  );
+  const totalFinancialExpensesCents = addMoney(bankFinancialExpensesCents, jPer("5203"));
   const nonDeductibleExpensesCents = sumMoney(periodPurchases.map((p) => p.nonDeductibleAmountCents));
+
+  const adjustedSocialCapitalCents = addMoney(company.socialCapitalCents, jCum("3101"));
+  const adjustedPriorLegalReserveCents = addMoney(company.priorLegalReserveCents, jCum("3201"));
 
   const incomeStatement = buildIncomeStatement({
     grossSalesNetOfIsvCents,
@@ -429,12 +491,12 @@ export async function getFinancialStatementsUseCase(input: {
     salesAdjustmentsDebitNotesCents,
     costOfSalesCents,
     operatingExpensesCents,
-    depreciationExpenseCents: periodDepreciationExpenseCents,
-    financialIncomeCents: bankFinancialIncomeCents,
-    financialExpensesCents: bankFinancialExpensesCents,
+    depreciationExpenseCents: totalDepreciationExpenseCents,
+    financialIncomeCents: totalFinancialIncomeCents,
+    financialExpensesCents: totalFinancialExpensesCents,
     nonDeductibleExpensesCents,
-    socialCapitalCents: company.socialCapitalCents,
-    priorLegalReserveCents: company.priorLegalReserveCents,
+    socialCapitalCents: adjustedSocialCapitalCents,
+    priorLegalReserveCents: adjustedPriorLegalReserveCents,
     applySolidarityContribution: company.applySolidarityContribution,
   });
 
@@ -503,7 +565,6 @@ export async function getFinancialStatementsUseCase(input: {
       bankDepositsFromCashUpToCutoffCents,
     ),
   );
-  const cashAndBanksCents = addMoney(cashOnHandCents, bankBalancesCents);
 
   // 4. Cuentas por cobrar comerciales (saldo vivo)
   const accountsReceivableCents = sumMoney(
@@ -568,23 +629,29 @@ export async function getFinancialStatementsUseCase(input: {
     }
   }
 
-  // 8. Balance General y Balanza de Comprobación
+  // 8. Balance General y Balanza de Comprobación (incluyendo saldos acumulados de partidas manuales)
+  const finalCashOnHandCents = addMoney(cashOnHandCents, jCum("1101"));
+  const finalBankBalancesCents = addMoney(bankBalancesCents, jCum("1102"));
+  const finalCashAndBanksCents = addMoney(finalCashOnHandCents, finalBankBalancesCents);
+
   const balanceSheet = buildBalanceSheet({
-    cashAndBanksCents,
-    cashOnHandCents,
-    bankBalancesCents,
-    accountsReceivableCents,
-    inventoryValueCents,
-    isvDebitCents,
-    isvCreditCents,
-    fixedAssetsGrossCents,
-    accumulatedDepreciationCents,
-    currentPayablesCents,
-    shortTermCreditPayablesCents,
-    longTermCreditPayablesCents,
-    incomeTaxPayableCents: incomeStatement.totalIncomeTaxCents,
-    socialCapitalCents: company.socialCapitalCents,
-    priorLegalReserveCents: company.priorLegalReserveCents,
+    cashAndBanksCents: finalCashAndBanksCents,
+    cashOnHandCents: finalCashOnHandCents,
+    bankBalancesCents: finalBankBalancesCents,
+    accountsReceivableCents: addMoney(accountsReceivableCents, jCum("1103")),
+    inventoryValueCents: addMoney(inventoryValueCents, jCum("1104")),
+    prepaidAndOtherCurrentAssetsCents: jCum("1106"),
+    isvDebitCents: addMoney(isvDebitCents, jCum("2103")),
+    isvCreditCents: addMoney(isvCreditCents, jCum("1105")),
+    fixedAssetsGrossCents: addMoney(fixedAssetsGrossCents, jCum("1201")),
+    accumulatedDepreciationCents: addMoney(accumulatedDepreciationCents, jCum("1209")),
+    currentPayablesCents: addMoney(currentPayablesCents, jCum("2101")),
+    shortTermCreditPayablesCents: addMoney(shortTermCreditPayablesCents, jCum("2102")),
+    laborAndOtherCurrentLiabilitiesCents: jCum("2105"),
+    longTermCreditPayablesCents: addMoney(longTermCreditPayablesCents, jCum("2201")),
+    incomeTaxPayableCents: addMoney(incomeStatement.totalIncomeTaxCents, jCum("2104")),
+    socialCapitalCents: adjustedSocialCapitalCents,
+    priorLegalReserveCents: adjustedPriorLegalReserveCents,
     periodLegalReserveAdditionCents: incomeStatement.legalReserveAdditionCents,
     periodNetIncomeCents: incomeStatement.netIncomeCents,
   });

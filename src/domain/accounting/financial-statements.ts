@@ -167,12 +167,14 @@ export interface BalanceSheetInput {
   bankBalancesCents?: Cents;
   accountsReceivableCents: Cents;
   inventoryValueCents: Cents;
+  prepaidAndOtherCurrentAssetsCents?: Cents;
   isvDebitCents: Cents;
   isvCreditCents: Cents;
   fixedAssetsGrossCents: Cents;
   accumulatedDepreciationCents: Cents;
   currentPayablesCents: Cents;
   shortTermCreditPayablesCents: Cents;
+  laborAndOtherCurrentLiabilitiesCents?: Cents;
   longTermCreditPayablesCents: Cents;
   incomeTaxPayableCents: Cents;
   socialCapitalCents: Cents;
@@ -188,6 +190,7 @@ export interface BalanceSheetResult {
   cashAndBanksCents: Cents;
   accountsReceivableCents: Cents;
   inventoryValueCents: Cents;
+  prepaidAndOtherCurrentAssetsCents: Cents;
   isvTaxCreditAssetCents: Cents;
   totalCurrentAssetsCents: Cents;
 
@@ -201,6 +204,7 @@ export interface BalanceSheetResult {
   // Pasivo Corriente
   currentPayablesCents: Cents;
   shortTermCreditPayablesCents: Cents;
+  laborAndOtherCurrentLiabilitiesCents: Cents;
   isvPayableLiabilityCents: Cents;
   incomeTaxPayableCents: Cents;
   totalCurrentLiabilitiesCents: Cents;
@@ -239,13 +243,19 @@ export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult 
       : subtractMoney(input.cashAndBanksCents, bankBalancesCents);
   const cashAndBanksCents = addMoney(cashOnHandCents, bankBalancesCents);
 
+  const prepaidAndOtherCurrentAssetsCents = input.prepaidAndOtherCurrentAssetsCents ?? 0;
+  const laborAndOtherCurrentLiabilitiesCents = input.laborAndOtherCurrentLiabilitiesCents ?? 0;
+
   const netIsvPosition = subtractMoney(input.isvDebitCents, input.isvCreditCents);
   const isvPayableLiabilityCents = netIsvPosition > 0 ? netIsvPosition : 0;
   const isvTaxCreditAssetCents = netIsvPosition < 0 ? Math.abs(netIsvPosition) : 0;
 
   const totalCurrentAssetsCents = addMoney(
-    addMoney(cashAndBanksCents, input.accountsReceivableCents),
-    addMoney(input.inventoryValueCents, isvTaxCreditAssetCents),
+    addMoney(
+      addMoney(cashAndBanksCents, input.accountsReceivableCents),
+      addMoney(input.inventoryValueCents, isvTaxCreditAssetCents),
+    ),
+    prepaidAndOtherCurrentAssetsCents,
   );
 
   const fixedAssetsNetCents = subtractMoney(
@@ -256,8 +266,11 @@ export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult 
   const totalAssetsCents = addMoney(totalCurrentAssetsCents, totalNonCurrentAssetsCents);
 
   const totalCurrentLiabilitiesCents = addMoney(
-    addMoney(input.currentPayablesCents, input.shortTermCreditPayablesCents),
-    addMoney(isvPayableLiabilityCents, input.incomeTaxPayableCents),
+    addMoney(
+      addMoney(input.currentPayablesCents, input.shortTermCreditPayablesCents),
+      addMoney(isvPayableLiabilityCents, input.incomeTaxPayableCents),
+    ),
+    laborAndOtherCurrentLiabilitiesCents,
   );
   const totalNonCurrentLiabilitiesCents = input.longTermCreditPayablesCents;
   const totalLiabilitiesCents = addMoney(
@@ -303,6 +316,7 @@ export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult 
     cashAndBanksCents,
     accountsReceivableCents: input.accountsReceivableCents,
     inventoryValueCents: input.inventoryValueCents,
+    prepaidAndOtherCurrentAssetsCents,
     isvTaxCreditAssetCents,
     totalCurrentAssetsCents,
     fixedAssetsGrossCents: input.fixedAssetsGrossCents,
@@ -312,6 +326,7 @@ export function buildBalanceSheet(input: BalanceSheetInput): BalanceSheetResult 
     totalAssetsCents,
     currentPayablesCents: input.currentPayablesCents,
     shortTermCreditPayablesCents: input.shortTermCreditPayablesCents,
+    laborAndOtherCurrentLiabilitiesCents,
     isvPayableLiabilityCents,
     incomeTaxPayableCents: input.incomeTaxPayableCents,
     totalCurrentLiabilitiesCents,
@@ -390,6 +405,7 @@ export function buildTrialBalance(
     pushAccount("1103", "Inventarios de mercadería", "ACTIVO", balanceSheet.inventoryValueCents, "DEBIT");
     pushAccount("1104", "Crédito fiscal ISV", "ACTIVO", balanceSheet.isvTaxCreditAssetCents, "DEBIT");
   }
+  pushAccount("1106", "Gastos pagados por anticipado y otros activos corrientes", "ACTIVO", balanceSheet.prepaidAndOtherCurrentAssetsCents, "DEBIT");
   pushAccount("1201", "Propiedad, planta y equipo (costo histórico)", "ACTIVO", balanceSheet.fixedAssetsGrossCents, "DEBIT");
   pushAccount("1209", "Depreciación acumulada de PPE", "ACTIVO", balanceSheet.accumulatedDepreciationCents, "CREDIT");
 
@@ -398,6 +414,7 @@ export function buildTrialBalance(
   pushAccount("2102", "Porción corriente de cuentas por pagar al crédito", "PASIVO", balanceSheet.shortTermCreditPayablesCents, "CREDIT");
   pushAccount("2103", "ISV por pagar al SAR", "PASIVO", balanceSheet.isvPayableLiabilityCents, "CREDIT");
   pushAccount("2104", "ISR por pagar estimado", "PASIVO", balanceSheet.incomeTaxPayableCents, "CREDIT");
+  pushAccount("2105", "Obligaciones laborales y provisiones por pagar", "PASIVO", balanceSheet.laborAndOtherCurrentLiabilitiesCents, "CREDIT");
   pushAccount("2201", "Cuentas por pagar al crédito a largo plazo", "PASIVO", balanceSheet.longTermCreditPayablesCents, "CREDIT");
 
   // 3xxx Patrimonio (antes de cierre de cuentas de resultado)

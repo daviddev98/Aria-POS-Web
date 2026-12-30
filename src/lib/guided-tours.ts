@@ -421,6 +421,26 @@ export const GUIDED_TOURS: Readonly<Record<string, PageTourDefinition>> = {
       },
     ],
   },
+  partidas: {
+    key: "partidas",
+    pageTitle: "Partidas Contables",
+    steps: [
+      {
+        target: "partidas-kpis",
+        title: "Control del Libro Diario",
+        description:
+          "Resume las partidas contabilizadas con cuadre Debe = Haber, los borradores pendientes de aprobación y las cuentas del Plan Contable con movimiento.",
+        side: "bottom",
+      },
+      {
+        target: "partidas-tabs",
+        title: "Libro Diario y Mayorización",
+        description:
+          "Registra partidas de diario, ajuste, apertura o cierre usando plantillas hondureñas, revierte asientos con contra-partida y revisa el mayor por cuenta; todo se refleja en Estados Financieros.",
+        side: "top",
+      },
+    ],
+  },
   "activos-fijos": {
     key: "activos-fijos",
     pageTitle: "Activo Fijo",
@@ -524,6 +544,7 @@ export function resolveTourKeyForPathname(pathname: string): string | null {
   if (normalized === "/auditoria") return "auditoria";
   if (normalized === "/acuerdo-739-2026") return "acuerdo-739";
   if (normalized === "/bancos") return "bancos";
+  if (normalized === "/partidas") return "partidas";
   if (normalized === "/activos-fijos") return "activos-fijos";
   if (normalized === "/estados-financieros") return "estados-financieros";
   if (normalized === "/configuracion") return "configuracion";

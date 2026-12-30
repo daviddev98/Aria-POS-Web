@@ -437,3 +437,40 @@ export const toggleUserActiveSchema = z.object({
   targetUserId: z.string().min(1),
   isActive: z.boolean(),
 });
+
+export const journalEntryTypeSchema = z.enum(["DIARIO", "AJUSTE", "APERTURA", "CIERRE"]);
+
+export const journalEntryLineSchema = z.object({
+  accountCode: z.string().trim().min(3, "Seleccione una cuenta contable."),
+  memo: z.string().trim().optional().nullable(),
+  debitCents: z.number().int().nonnegative(),
+  creditCents: z.number().int().nonnegative(),
+});
+
+export const createJournalEntrySchema = z.object({
+  userId: z.string().min(1),
+  entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de partida inválida."),
+  entryType: journalEntryTypeSchema.default("DIARIO"),
+  description: z.string().trim().min(3, "El concepto general de la partida es obligatorio."),
+  reference: z.string().trim().optional().nullable(),
+  postImmediately: z.boolean().default(true),
+  lines: z.array(journalEntryLineSchema).min(2, "Una partida requiere al menos 2 líneas."),
+});
+
+export const postJournalEntrySchema = z.object({
+  journalEntryId: z.string().min(1),
+  userId: z.string().min(1),
+});
+
+export const reverseJournalEntrySchema = z.object({
+  journalEntryId: z.string().min(1),
+  userId: z.string().min(1),
+  reversalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de reversión inválida."),
+  reason: z.string().trim().min(3, "Indique el motivo de la reversión."),
+});
+
+export const voidJournalEntrySchema = z.object({
+  journalEntryId: z.string().min(1),
+  userId: z.string().min(1),
+  reason: z.string().trim().min(3, "Indique el motivo de anulación."),
+});

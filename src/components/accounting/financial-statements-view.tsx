@@ -412,6 +412,13 @@ export function FinancialStatementsView({ data }: { data: FinancialStatementsDat
                   label="Inventarios (al costo histórico)"
                   amountCents={bs.inventoryValueCents}
                 />
+                {bs.prepaidAndOtherCurrentAssetsCents !== 0 && (
+                  <StatementLine
+                    indent
+                    label="Gastos pagados por anticipado y otros (1106)"
+                    amountCents={bs.prepaidAndOtherCurrentAssetsCents}
+                  />
+                )}
                 {bs.isvTaxCreditAssetCents > 0 && (
                   <StatementLine
                     indent
@@ -478,6 +485,13 @@ export function FinancialStatementsView({ data }: { data: FinancialStatementsDat
                   label="Porción corriente cuentas por pagar al crédito (≤ 12 m)"
                   amountCents={bs.shortTermCreditPayablesCents}
                 />
+                {bs.laborAndOtherCurrentLiabilitiesCents !== 0 && (
+                  <StatementLine
+                    indent
+                    label="Obligaciones laborales y provisiones por pagar (2105)"
+                    amountCents={bs.laborAndOtherCurrentLiabilitiesCents}
+                  />
+                )}
                 <StatementLine
                   indent
                   label="ISV por pagar al SAR"

@@ -112,6 +112,7 @@ model User {
   fixedAssets         FixedAsset[]
   bankTransactions    BankTransaction[]
   bankReconciliations BankReconciliation[]
+  journalEntries      JournalEntry[]
 }
 
 model Customer {
@@ -642,6 +643,45 @@ model BankReconciliation {
   createdAt                DateTime    @default(now())
 
   @@index([bankAccountId, cutoffDate])
+}
+
+model JournalEntry {
+  id                String             @id @default(cuid())
+  entryNumber       String             @unique // P-2026-0001
+  entryDate         String             // YYYY-MM-DD
+  entryType         String             @default("DIARIO") // DIARIO | AJUSTE | APERTURA | CIERRE
+  status            String             @default("CONTABILIZADA") // BORRADOR | CONTABILIZADA | ANULADA
+  description       String
+  reference         String?
+  totalDebitCents   Int
+  totalCreditCents  Int
+  reversalOfEntryId String?
+  voidReason        String?
+  postedAt          DateTime?
+  userId            String
+  user              User               @relation(fields: [userId], references: [id])
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @default(now()) @updatedAt
+  lines             JournalEntryLine[]
+
+  @@index([entryDate])
+  @@index([status])
+  @@index([entryType])
+}
+
+model JournalEntryLine {
+  id             String       @id @default(cuid())
+  journalEntryId String
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  lineNumber     Int
+  accountCode    String
+  accountName    String
+  memo           String?
+  debitCents     Int          @default(0)
+  creditCents    Int          @default(0)
+
+  @@unique([journalEntryId, lineNumber])
+  @@index([accountCode])
 }
 
 model AuditLogEntry {
